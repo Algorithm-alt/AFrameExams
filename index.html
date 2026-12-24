@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#102d26">
+  <title>Algorithm Haven Resort • Virtual Tour</title>
+  <link rel="icon" href="assets/images/haven.svg">
+  <link rel="preload" href="assets/images/retreat.jpg" as="image">
+  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/resort.css">
+  <link rel="stylesheet" href="css/responsive.css">
+  <script defer src="js/facilities.js"></script>
+  <script defer src="js/ui.js"></script>
+  <script defer src="js/main.js"></script>
+</head>
+<body>
+  <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h17m-7-7 7 7-7 7"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6M9 21H3v-6"/></symbol>
+    <symbol id="guide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9.5"/><path d="m16 8-2.4 5.6L8 16l2.4-5.6Z"/></symbol>
+    <symbol id="cube" viewBox="0 0 24 24"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5m-9 5v10"/></symbol>
+    <symbol id="close" viewBox="0 0 24 24"><path d="m5 5 14 14M5 19 19 5"/></symbol>
+    <symbol id="sun-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></symbol>
+  </svg>
+  <main id="site">
+    <section id="home" class="hero">
+      <div class="slides" aria-hidden="true">
+        <img src="assets/images/retreat.jpg" alt="" class="selected" fetchpriority="high">
+        <img src="assets/images/pavilion.jpg" alt="" fetchpriority="low">
+        <img src="assets/images/ocean.jpg" alt="" fetchpriority="low">
+      </div>
+      <header>
+        <a href="#home" class="brand"><img src="assets/images/haven.svg" alt=""><span>Algorithm Haven<small>Resort</small></span></a>
+        <nav id="primary"><a href="#home" aria-current="page">Home</a><a href="#resort">The Resort</a><a href="#facilities">Facilities</a><button data-enter>Virtual Tour</button></nav>
+        <button class="outline" data-help><svg><use href="#guide"/></svg> Tour Guide</button>
+        <button id="menu" aria-label="Menu" aria-controls="primary" aria-expanded="false"><svg viewBox="0 0 24 24"><path d="M2 5h20M2 12h20M2 19h20"/></svg></button>
+      </header>
+      <div class="hero-copy">
+        <div class="stars" aria-hidden="true">★★★★★</div>
+        <h1>Algorithm Haven<span>Resort</span></h1>
+        <p>Discover your tropical escape in immersive 3D.</p>
+        <button class="primary" id="enter-tour" data-enter><svg><use href="#cube"/></svg>Enter Virtual Tour<svg><use href="#arrow"/></svg></button>
+      </div>
+      <div class="hero-foot">
+        <div class="slider">
+          <button id="prev" class="circle" aria-label="Previous photograph"><svg class="left"><use href="#arrow"/></svg></button>
+          <button id="next" class="circle" aria-label="Next photograph"><svg><use href="#arrow"/></svg></button>
+          <span id="current-slide" aria-live="polite">01</span><i></i><span>03</span>
+        </div>
+        <a class="scroll" href="#resort">Scroll to explore<svg viewBox="0 0 20 12"><path d="m2 2 8 8 8-8"/></svg></a>
+        <button id="full" aria-label="Toggle fullscreen"><svg><use href="#expand"/></svg><span>Fullscreen</span></button>
+      </div>
+    </section>
+    <section id="resort" class="intro">
+      <img src="assets/images/haven.svg" alt="">
+      <div class="eyebrow">The Resort</div>
+      <h2>A slower pace, under the palms.</h2>
+      <p>Step through the open-air reception, follow the stone paths to the garden or take in the view from the sun deck. Walk at your own pace, or let the guided tour take you from one stop to the next.</p>
+      <button class="text-link" data-help>How to explore <svg><use href="#arrow"/></svg></button>
+    </section>
+    <section id="facilities">
+      <div class="eyebrow">Explore in 3D</div>
+      <h2>Resort facilities</h2>
+      <div id="cards"></div>
+    </section>
+    <footer><span>Algorithm Haven Resort</span><a href="#home">Back to top ↑</a></footer>
+  </main>
+  <section id="tour" hidden aria-label="3D resort tour">
+    <div id="scene-mount"></div>
+    <div id="fade-veil"></div>
+    <div id="hud" hidden>
+      <div class="hud-top">
+        <button id="exit"><svg class="left"><use href="#arrow"/></svg> Exit</button>
+        <div class="hud-group"><button id="guided">Guided tour</button><button data-help aria-label="Tour guide"><svg><use href="#guide"/></svg></button></div>
+      </div>
+      <div id="lighting" hidden>
+        <button data-time-preset="day">Day</button><button data-time-preset="golden">Golden hour</button>
+        <button data-time-preset="night">Night</button><button id="btn-auto-cycle">Auto cycle</button>
+      </div>
+      <div id="touch-pad" aria-label="Walk">
+        <button data-move="0,1" aria-label="Forward">↑</button><button data-move="-1,0" aria-label="Left">←</button>
+        <button data-move="0,-1" aria-label="Backward">↓</button><button data-move="1,0" aria-label="Right">→</button>
+      </div>
+      <div class="hud-bottom"><div id="places"></div><button id="clock" aria-expanded="false" aria-controls="lighting"><svg><use href="#sun-icon"/></svg><span id="hud-clock">Lighting</span></button></div>
+      <div id="cursor-tooltip" hidden></div>
+      <div id="tour-toast" role="status" hidden></div>
+      <aside id="info-panel" hidden aria-labelledby="info-title">
+        <button class="circle dismiss" aria-label="Close information"><svg><use href="#close"/></svg></button>
+        <img id="info-photo" alt=""><div id="info-body"></div>
+      </aside>
+    </div>
+    <div id="tour-loading" role="status">
+      <img src="assets/images/haven.svg" alt=""><h2>Algorithm Haven</h2>
+      <progress max="100" value="0"></progress><p id="stage">Starting the tour…</p>
+      <button class="outline" id="reload" hidden>Reload page</button>
+    </div>
+  </section>
+  <dialog id="help-modal" aria-labelledby="guide-title">
+    <button class="circle dismiss" aria-label="Close guide"><svg><use href="#close"/></svg></button>
+    <div class="eyebrow">Tour guide</div><h2 id="guide-title">Find your way</h2>
+    <dl>
+      <dt>Look around</dt><dd>Drag the view with your mouse or swipe.</dd>
+      <dt>Walk</dt><dd>Use WASD, the arrow keys or the touch pad. Hold Shift to move faster.</dd>
+      <dt>Discover</dt><dd>Select a gold diamond or an information board. Try the brass bell at reception.</dd>
+      <dt>Travel</dt><dd>Use the bottom menu to jump to a facility. Select the clock to change the lighting.</dd>
+    </dl>
+    <button class="primary" id="guide-start">Enter Virtual Tour</button>
+  </dialog>
+</body>
+</html>

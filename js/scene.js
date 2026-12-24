@@ -1,0 +1,56 @@
+(function (R) {
+  'use strict';
+  const frame = () => new Promise(resolve => requestAnimationFrame(resolve));
+  let ready;
+  async function build(mount, progress) {
+    await R.materials.preload(p => progress(0.52*p,'Preparing textures'));
+    progress(0.55,'Building the resort');
+    await frame();
+    const world=R.builders.buildWorld();
+    R.builders.batches=world.batches;
+    const start=R.navigation.START;
+    const template=document.createElement('template');
+    template.innerHTML=`<a-scene embedded loading-screen="enabled: false" xr-mode-ui="enabled: false"
+        device-orientation-permission-ui="enabled: false" background="color: #cfe3ec"
+        renderer="antialias: true; colorManagement: true; toneMapping: ACESFilmic; exposure: 1.12; maxCanvasWidth: 1920; maxCanvasHeight: 1080"
+        shadow="type: pcfsoft; enabled: true" fog="type: linear; near: 76; far: 235; color: #cfe3ec">
+      <a-sky id="sky-day" radius="450" src="assets/textures/sky-day.png" material="fog: false"></a-sky>
+      <a-sky id="sky-night" radius="445" src="assets/textures/sky-night.png" material="fog: false; transparent: true; opacity: 0; depthWrite: false"></a-sky>
+      <a-entity id="sun" position="-40 85 34" light="type: directional; intensity: 2; castShadow: true; shadowMapWidth: 2048; shadowMapHeight: 2048; shadowCameraLeft: -68; shadowCameraRight: 68; shadowCameraTop: 68; shadowCameraBottom: -68; shadowCameraFar: 230; shadowBias: -0.0004"></a-entity>
+      <a-entity id="hemi" light="type: hemisphere; intensity: 1.4"></a-entity>
+      <a-entity id="ambient" light="type: ambient; intensity: 0.2"></a-entity>
+      <a-entity id="camera-rig" position="${start.x} 0 ${start.z}" resort-walk>
+        <a-entity id="camera" camera="fov: 70; near: 0.045; far: 600" position="0 1.7 0" look-controls="pointerLockEnabled: false; magicWindowTrackingEnabled: false"></a-entity>
+      </a-entity>
+      <a-entity cursor="rayOrigin: mouse; fuse: false" raycaster="objects: .interactive [geometry]; far: 24; interval: 40"></a-entity>
+      <a-entity id="architecture" resort-architecture></a-entity>
+      ${world.markup}
+      <a-entity id="environment" day-night-cycle="time: 14; auto: true; cycleSeconds: 600"></a-entity>
+    </a-scene>`;
+    const scene=template.content.querySelector('a-scene');
+    const models=Array.from(scene.querySelectorAll('[data-model]'));
+    let count=0;
+    const pending=models.map(el=>new Promise((resolve,reject)=>{
+      el.addEventListener('model-loaded',()=>{
+        progress(0.6+0.37*++count/models.length,'Placing palms and furniture');
+        resolve();
+      },{once:true});
+      el.addEventListener('model-error',()=>reject(new Error(`Could not load ${el.dataset.model}.glb`)),{once:true});
+    }));
+    pending.push(new Promise(resolve=>scene.addEventListener('renderstart',resolve,{once:true})));
+    R.interactions.bind(scene);
+    let timeout;
+    try {
+      const loaded=Promise.all(pending);
+      mount.appendChild(scene);
+      await Promise.race([loaded, new Promise((_,reject)=>{
+        timeout=setTimeout(()=>reject(new Error('The 3D scene did not start. Check WebGL and reload.')),45000);
+      })]);
+    } finally { clearTimeout(timeout); }
+    progress(1,'Welcome to Algorithm Haven');
+    await frame();
+    await frame();
+    return scene;
+  }
+  R.scene={start(mount,progress) { return ready ||= build(mount,progress); }};
+})(window.Resort);
