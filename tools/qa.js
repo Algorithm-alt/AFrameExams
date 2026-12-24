@@ -139,6 +139,14 @@ async function run(browser) {
       pathsClear:Resort.facilityList().every(f=>!Resort.navigation.collides(f.view.x,f.view.z))};
   });
   console.log('Scene:',state);
+  // Cache-busting: every local stylesheet and script, including the lazily
+  // loaded engine scripts, carries the same ?v= build as js/main.js.
+  const versions=await page.evaluate(()=>[...document.querySelectorAll('script[src],link[rel="stylesheet"]')]
+    .map(el=>new URL(el.src||el.href,location.href)).filter(u=>u.origin===location.origin)
+    .map(u=>[u.pathname.split('/').pop(),u.searchParams.get('v')]));
+  const build=versions.find(([file])=>file==='main.js')?.[1];
+  assert(build && versions.length>=17 && versions.every(([,v])=>v===build),`Cache-busting versions: ${JSON.stringify(versions)}`);
+  console.log(`Cache-busting: ${versions.length} local files at v=${build}`);
   await snapshot('arrival');
   assert.equal(state.facilities,7);
   assert.equal(state.markers,7);
@@ -222,7 +230,9 @@ async function run(browser) {
   await snapshot('walking');
   await page.keyboard.press('v'); await frame();
   const movingFirst=await controller();
-  assert(movingFirst.firstPerson && movingFirst.z<walking.z && movingFirst.speed>=walking.speed);
+  // Speeds are recomputed from sin/cos each tick; allow one-ulp float noise.
+  assert(movingFirst.firstPerson && movingFirst.z<walking.z && movingFirst.speed>=walking.speed-1e-9,
+    `V while walking: ${JSON.stringify({walking,movingFirst})}`);
   await page.keyboard.press('v'); await frame();
   assert((await controller()).z<movingFirst.z,'V interrupted forward movement');
   await page.keyboard.down('Shift');
@@ -275,6 +285,129 @@ async function run(browser) {
   assert(!third.firstPerson && third.visible);
   assert.deepEqual([third.x,third.y,third.z],[first.x,first.y,first.z]);
   console.log('Idle, walking, running, turn, jump, floors, camera, obstruction and V OK');
+
+  // ---- Chase camera: sustained movement, tracking, distance, heading, obstruction and orbit ----
+  // Every rendered frame is sampled in the page while keys are held. Duration is
+  // simulated time with resort-walk's 80 ms step cap, so a slow or busy machine
+  // simulates the same motion as a fast one (wall-clock safety limit applies).
+  const track=ms=>page.evaluate(ms=>new Promise(resolve=>{
+    const rig=document.getElementById('camera-rig'), cam=rig.components['resort-walk'].camera;
+    const palms=[...document.querySelectorAll('[data-model="palm"]')]
+      .map(el=>[el.object3D.position.x,el.object3D.position.z,.27*el.object3D.scale.x]);
+    const scene=rig.sceneEl, lens=new THREE.Vector3(), out=[], limit=performance.now()+ms*10+5000;
+    let sim=0, last=scene.time;
+    (function sample() {
+      sim+=Math.min(80,scene.time-last); last=scene.time;
+      const p=rig.object3D.position;
+      cam.camera.getWorldPosition(lens);
+      let trunk=Infinity;   // gap between the lens and the nearest rendered palm trunk base
+      for(const [x,z,r] of palms) trunk=Math.min(trunk,Math.hypot(lens.x-x,lens.z-z)-r);
+      out.push({t:sim,x:p.x,z:p.z,lx:lens.x,ly:lens.y-p.y,lz:lens.z,yaw:cam.yaw,
+        body:cam.guest.object3D.rotation.y,visible:cam.guest.object3D.visible,arm:cam.arm,lift:cam.lift,trunk});
+      if(sim<ms && performance.now()<limit) requestAnimationFrame(sample); else resolve(out);
+    })();
+  }),ms);
+  const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+  const summarise=s=>{
+    const a=s[0], b=s.at(-1);
+    const r={frames:s.length,seconds:(b.t-a.t)/1000,travel:Math.hypot(b.x-a.x,b.z-a.z),yaw:wrap(b.yaw-a.yaw),
+      heading:Math.abs(wrap(b.body-b.yaw)),boomMin:Infinity,boomMax:0,behindMin:1,yawStep:0,yawRate:0,liftStep:0,trunk:Infinity,hidden:0};
+    s.forEach((p,i)=>{
+      const dx=p.lx-p.x, dz=p.lz-p.z, boom=Math.hypot(dx,dz);
+      r.boomMin=Math.min(r.boomMin,boom); r.boomMax=Math.max(r.boomMax,boom);
+      // 1 = directly behind the orbit heading; the 0.58 m shoulder offset alone gives ~0.99.
+      r.behindMin=Math.min(r.behindMin,(dx*Math.sin(p.yaw)+dz*Math.cos(p.yaw))/boom);
+      r.trunk=Math.min(r.trunk,p.trunk);
+      if(!p.visible) r.hidden++;
+      if(i) {
+        const step=Math.abs(wrap(p.yaw-s[i-1].yaw));
+        r.yawStep=Math.max(r.yawStep,step);
+        // Frame-rate independent smoothness: peak automatic turn rate in rad/s.
+        r.yawRate=Math.max(r.yawRate,step/Math.max(.016,(p.t-s[i-1].t)/1000));
+        r.liftStep=Math.max(r.liftStep,Math.abs(p.lift-s[i-1].lift));
+      }
+    });
+    for(const k of Object.keys(r)) if(typeof r[k]==='number') r[k]=+r[k].toFixed(3);
+    return r;
+  };
+  const halted=()=>page.waitForFunction(()=>{
+    const w=document.querySelector('#camera-rig').components['resort-walk'];
+    return !w.vx && !w.vz;
+  });
+  const hold=async(keys,ms)=>{
+    for(const k of keys) await page.keyboard.down(k);
+    const samples=await track(ms);
+    for(const k of [...keys].reverse()) await page.keyboard.up(k);
+    await halted();
+    return [summarise(samples),samples];
+  };
+  const fromStart=async()=>{await page.evaluate(()=>Resort.navigation.teleportToStart()); await frame();};
+
+  // Forward: camera follows directly behind at the selected distance, no yaw change.
+  await fromStart();
+  const [chaseW]=await hold(['w'],1800);
+  console.log('Chase W:',chaseW);
+  assert(chaseW.travel>1.8 && Math.abs(chaseW.yaw)<.01,'Forward travel and steady heading');
+  assert(chaseW.boomMin>3.2 && chaseW.boomMax<4.1 && chaseW.behindMin>.95 && !chaseW.hidden,'Forward chase distance and position');
+  // Backward toward the lens past the arrival palm: no swing, no pinning, no collapse.
+  await fromStart();
+  const [chaseS]=await hold(['s'],1800);
+  console.log('Chase S:',chaseS);
+  assert(chaseS.travel>1.8 && Math.abs(chaseS.yaw)<.02 && chaseS.yawStep<.005,'Backward travel must not rotate the camera');
+  assert(chaseS.boomMin>3 && chaseS.behindMin>.9 && !chaseS.hidden,'Arrival palm pinned or collapsed the camera');
+  assert(chaseS.trunk>.05,'Lens entered a palm trunk');
+  // Sideways: smooth, wide GTA-style arc in the direction of travel.
+  const arcs={};
+  for(const [key,sign] of [['a',1],['d',-1]]) {
+    await fromStart();
+    const [side]=await hold([key],2600);
+    console.log(`Chase ${key.toUpperCase()}:`,side);
+    assert(side.travel>2.4 && side.yaw*sign>.3,`Sideways ${key} realignment`);
+    assert(side.travel/Math.abs(side.yaw)>3,`Sideways ${key} arc is too tight`);
+    assert(side.yawRate<.5 && side.boomMin>2.9 && side.behindMin>.9 && !side.hidden && side.trunk>.05,`Sideways ${key} camera`);
+    arcs[key]=side;
+  }
+  // Speed-dependent turning: sprinting turns faster in rad/s, along a wider arc.
+  await fromStart();
+  const [sprintSide]=await hold(['Shift','a'],2600);
+  console.log('Chase Shift+A:',sprintSide);
+  const walkRate=arcs.a.yaw/arcs.a.seconds, sprintRate=sprintSide.yaw/sprintSide.seconds;
+  assert(sprintRate>walkRate*1.15 && sprintSide.travel/sprintSide.yaw>arcs.a.travel/arcs.a.yaw,'Speed-dependent realignment');
+  assert(sprintSide.yawRate<.75 && sprintSide.behindMin>.9 && !sprintSide.hidden && sprintSide.trunk>.05,'Sprinting arc camera');
+  // Heading alignment: after sideways travel, walking forward puts the guest straight ahead of the lens.
+  await fromStart();
+  await hold(['a'],1400);
+  const [aligned,alignedSamples]=await hold(['w'],1400);
+  const settled=summarise(alignedSamples.slice(Math.floor(alignedSamples.length/2)));
+  console.log('Heading after A then W:',aligned);
+  assert(aligned.heading<.05 && settled.behindMin>.95,'Guest heading aligned with the chase camera');
+  // Manual orbit: responsive, then automatic realignment pauses ~1 s and resumes.
+  await fromStart();
+  await page.keyboard.down('d');
+  await track(900);
+  const beforeOrbit=(await view()).yaw;
+  await page.mouse.move(500,400); await page.mouse.down();
+  await page.mouse.move(620,400,{steps:6}); await page.mouse.up();
+  const afterOrbit=(await view()).yaw;
+  const held=summarise(await track(800));
+  const resumed=summarise(await track(1700));
+  await page.keyboard.up('d'); await halted();
+  console.log('Orbit:',{drag:+(afterOrbit-beforeOrbit).toFixed(3),held:held.yaw,resumed:resumed.yaw});
+  assert(afterOrbit-beforeOrbit<-.35,'Manual orbit must respond immediately');
+  assert(Math.abs(held.yaw)<.005,'Automatic realignment must pause after manual orbit');
+  assert(resumed.yaw<-.08 && resumed.yawRate<.5,'Automatic realignment must resume smoothly');
+  // Obstruction: back toward the reception's rear wall. The boom retracts in front
+  // of the wall, the lift toward eye height is gradual, and the yaw never swings.
+  await page.evaluate(()=>Resort.navigation.applyView({x:-7,z:19.6,yaw:Math.PI}));
+  await frame();
+  const [wallBack,wallSamples]=await hold(['s'],2600);
+  const lensMinZ=Math.min(...wallSamples.map(p=>p.lz));
+  console.log('Backing to wall:',{...wallBack,lensMinZ:+lensMinZ.toFixed(3),finalZ:+wallSamples.at(-1).z.toFixed(3)});
+  assert(wallSamples.at(-1).z<17.2 && wallBack.boomMin<1,'Guest reached the wall and the boom retracted');
+  assert(lensMinZ>16.4,'Camera passed through the reception wall');
+  assert(Math.abs(wallBack.yaw)<.02 && wallBack.liftStep<.2,'Camera snapped while retracting');
+  await snapshot('wall-back');
+  console.log('Chase camera: 4-direction tracking, distance, heading, speed arcs, orbit hold, palm and wall OK');
   await page.evaluate(()=>Resort.navigation.teleportToStart());
   await frame();
   async function pick(selector,offset=[0,0,0]) {

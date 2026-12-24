@@ -23,7 +23,7 @@ A hospitality website and A-Frame 1.7.0 walking tour of a fictional tropical res
 
 ## Explore
 
-The tour starts in third person. Drag to orbit the guest. The camera pulls in near obstructions, temporarily hiding the body in very tight spaces. Switch to first person for an eye-level view. Both modes share the same position, velocity, collision boundaries and facility destinations.
+The tour starts in third person with a chase camera that follows behind and slightly above the guest. While the guest walks, the camera eases back behind them; moving sideways curves into a wide arc, and walking towards the camera does not swing it round. Drag to orbit the guest; automatic realignment pauses for about one second afterwards. The camera pulls in in front of walls and buildings, slides around palm trunks, and rises gently to eye height (temporarily hiding the body) only in very tight spaces. Switch to first person for an eye-level view. Both modes share the same position, velocity, collision boundaries and facility destinations.
 
 | Action | Control |
 | --- | --- |

@@ -11,11 +11,20 @@
     'woodLight','marble','carpet','rubber','rug','fabricTeal']);
   const ray=new T.Ray(), hit=new T.Vector3(), direction=new T.Vector3();
   const empty=[];
+  const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
+  const smooth=T.MathUtils.smoothstep;
+  // Chase camera tuning. Rates are per second.
+  const ORBIT_HOLD=1;      // seconds without automatic realignment after drag or swipe
+  const FOLLOW_RATE=16;    // horizontal focus follow: ~0.1 m behind a walk, ~0.25 m behind a sprint
+  const MAX_LAG=.35;
+  const LENS=.14;          // clearance kept between the lens and a palm trunk
 
   // Index once, before resort-architecture releases the instance matrices. Expand
   // cell coverage by the maximum boom length, so one lookup covers the entire ray.
-  function addBox(bounds,structural=false) {
-    const shape={bounds, padded:bounds.clone().expandByScalar(.15),structural};
+  // `trunk` marks a narrow round palm trunk: the lens travels around it instead of
+  // collapsing the boom. Building geometry never uses this path.
+  function addBox(bounds,structural=false,trunk=null) {
+    const shape={bounds, padded:bounds.clone().expandByScalar(.15),structural,trunk};
     for(let x=cell(bounds.min.x-7);x<=cell(bounds.max.x+7);x++) {
       for(let z=cell(bounds.min.z-7);z<=cell(bounds.max.z+7);z++) {
         const id=key(x,z);
@@ -71,10 +80,16 @@
       const p=el.object3D.position, tree=el.dataset.model==='palm', shade=el.dataset.model==='umbrella';
       const r=tree ? .32 : shade ? 1.75 : .5;
       const bottom=shade ? 2 : p.y-.75, top=tree ? 6 : shade ? 2.78 : p.y+.75;
-      addBox(new T.Box3(new T.Vector3(p.x-r,bottom,p.z-r),new T.Vector3(p.x+r,top,p.z+r)));
+      // Generated trunk radius is 0.27 m at the base (tools/build-models.js), scaled per placement.
+      const trunk=tree ? {x:p.x,z:p.z,r:.3*el.object3D.scale.x+LENS,bottom,top} : null;
+      addBox(new T.Box3(new T.Vector3(p.x-r,bottom,p.z-r),new T.Vector3(p.x+r,top,p.z+r)),false,trunk);
     }
   }
   // Swept near-plane approximation, no raycasts against the rendered resort meshes.
+  // Interaction mode tests structural line of sight and is unchanged. Camera mode
+  // ignores palm trunks (see avoidTrunks) and, when the guest's focus point brushes
+  // an obstacle's padding, tests that obstacle's true faces instead of collapsing
+  // the boom to zero.
   const localRay=new T.Ray(), inverse=new T.Matrix4();
   function clearance(origin,delta,interaction=false,ignore=null) {
     let limit=delta.length();
@@ -82,9 +97,13 @@
     const shapes=nearby(origin.x,origin.z);
     for(let i=0;i<shapes.length;i++) {
       const shape=shapes[i];
-      if(interaction && !shape.structural) continue;
-      const box=interaction?shape.bounds:shape.padded;
-      if(box.containsPoint(origin)) return 0;
+      if(interaction ? !shape.structural : shape.trunk) continue;
+      let box=interaction?shape.bounds:shape.padded;
+      if(box.containsPoint(origin)) {
+        if(interaction) return 0;
+        if(shape.bounds.containsPoint(origin)) continue;
+        box=shape.bounds;
+      }
       if(ray.intersectBox(box,hit)) limit=Math.min(limit,origin.distanceTo(hit));
     }
     for(let i=0;i<doors.length;i++) {
@@ -92,10 +111,32 @@
       if(el===ignore) continue;
       el.object3D.updateMatrix();
       localRay.copy(ray).applyMatrix4(inverse.copy(el.object3D.matrix).invert());
-      if(local.containsPoint(localRay.origin)) return 0;
+      if(local.containsPoint(localRay.origin)) {
+        if(interaction) return 0;
+        continue;
+      }
       if(localRay.intersectBox(local,hit)) limit=Math.min(limit,localRay.origin.distanceTo(hit));
     }
     return Math.max(0,limit-.015);
+  }
+  // Push a lens point radially out of any palm trunk it has entered. Trunks are
+  // narrow, so the guest may pass behind one briefly, but the lens never enters it.
+  function avoidTrunks(point) {
+    const shapes=nearby(point.x,point.z);
+    for(let pass=0;pass<2;pass++) {
+      let moved=false;
+      for(let i=0;i<shapes.length;i++) {
+        const t=shapes[i].trunk;
+        if(!t || point.y<t.bottom || point.y>t.top) continue;
+        const dx=point.x-t.x, dz=point.z-t.z, d=Math.hypot(dx,dz);
+        if(d>=t.r) continue;
+        const ux=d>1e-4?dx/d:1, uz=d>1e-4?dz/d:0;
+        point.x=t.x+ux*t.r; point.z=t.z+uz*t.r;
+        moved=true;
+      }
+      if(!moved) break;
+    }
+    return point;
   }
 
   A.registerComponent('guest-motion',{
@@ -139,8 +180,17 @@
       this.zoom=this.distance=3.65;
       this.arm=0;
       this.yaw=this.pitch=0;
+      this.turn=0;            // automatic realignment rate, rad/s
+      this.manual=Infinity;   // seconds since the last drag/swipe orbit input
+      this.lift=0;            // 0 = shoulder height, 1 = eye height in very tight spaces
+      this.shown=true;
       this.origin=new T.Vector3();
       this.offset=new T.Vector3();
+      this.focus=new T.Vector3();
+      this.lens=new T.Vector3();
+      this.slip=new T.Vector3();
+      this.target=new T.Vector3();
+      this.span=new T.Vector3();
       this.drag=null;
       const scene=rig.sceneEl;
       this.events=new AbortController();
@@ -154,6 +204,7 @@
         const drag=this.drag;
         if(!drag || e.pointerId!==drag.id || R.ui.blocked()) return;
         const gain=e.pointerType==='touch' ? .006 : .0035;
+        if(e.clientX!==drag.x || e.clientY!==drag.y) {this.manual=0; this.turn=0;}
         this.yaw-=(e.clientX-drag.x)*gain;
         this.pitch=clamp(this.pitch-(e.clientY-drag.y)*gain,this.first?-1.35:-.85,this.first?1.35:.55);
         drag.x=e.clientX; drag.y=e.clientY;
@@ -170,8 +221,27 @@
     reset(view) {
       this.yaw=view.yaw||0;
       this.pitch=view.pitch||0;
+      this.turn=0;
+      this.manual=Infinity;
       this.guest.object3D.rotation.y=this.yaw;
       this.update(0,true);
+    }
+    // GTA-style chase: while the guest travels, ease the orbit yaw toward the body's
+    // heading. Turning is speed-dependent and follows sin(heading offset), so
+    // sideways travel produces a wide arc and forward travel settles directly behind.
+    // Travel toward the lens fades the effect to zero, so walking backwards never
+    // swings the camera around. Drag or swipe input suspends it for ORBIT_HOLD.
+    follow(dt,speed) {
+      this.manual=this.drag?0:this.manual+dt;
+      const diff=wrap(this.guest.object3D.rotation.y-this.yaw);
+      const pace=smooth(speed,.15,1.2)*(.4+.22*smooth(speed,1.6,4));
+      const behind=smooth(Math.cos(diff),-.8,.15);
+      const resume=smooth(this.manual,ORBIT_HOLD,ORBIT_HOLD+.5);
+      const target=pace*Math.sin(diff)*behind*resume;
+      this.turn+=(target-this.turn)*(1-Math.exp(-4*dt));
+      let step=this.turn*dt;
+      if(step*diff>0 && Math.abs(step)>Math.abs(diff)) step=diff;
+      this.yaw+=step;
     }
     setFirst(first) {
       this.first=first;
@@ -181,34 +251,71 @@
       button.setAttribute('aria-pressed',String(first));
       button.querySelector('span').textContent=first?'First person':'Third person';
     }
-    update(dt,snap=false) {
+    // `#camera` stays a child of `#camera-rig`; its local position is derived each
+    // frame from a world-space lens point so lag and obstacle handling stay exact.
+    update(dt,snap=false,speed=0) {
       const feet=this.rig.object3D.position;
       const camera=this.camera;
-      const pitch=this.first?this.pitch:this.pitch-.21;
-      camera.rotation.set(pitch,this.yaw,0,'YXZ');
       if(this.first) {
+        this.turn=0;
+        camera.rotation.set(this.pitch,this.yaw,0,'YXZ');
         camera.position.set(0,R.navigation.EYE_HEIGHT,0);
         this.guest.object3D.visible=false;
         return;
       }
+      if(!snap) this.follow(dt,speed);
+      const pitch=this.pitch-.21;
+      camera.rotation.set(pitch,this.yaw,0,'YXZ');
       const blend=snap?1:1-Math.exp(-12*dt);
       this.distance+=(this.zoom-this.distance)*blend;
       this.focusY=snap?feet.y:this.focusY+(feet.y-this.focusY)*blend;
-      const height=1.25+this.focusY-feet.y;
-      this.origin.set(feet.x,feet.y+height,feet.z);
+      // Subtle, bounded horizontal follow so starts and stops read as a camera
+      // operator, not a rigid mount. The rig still carries the camera every frame.
+      const focus=this.focus;
+      if(snap) focus.set(feet.x,0,feet.z);
+      else {
+        const k=1-Math.exp(-FOLLOW_RATE*dt);
+        focus.x+=(feet.x-focus.x)*k;
+        focus.z+=(feet.z-focus.z)*k;
+        const lx=focus.x-feet.x, lz=focus.z-feet.z, lag=Math.hypot(lx,lz);
+        if(lag>MAX_LAG) {focus.x=feet.x+lx*MAX_LAG/lag; focus.z=feet.z+lz*MAX_LAG/lag;}
+      }
+      const origin=this.origin.set(focus.x,this.focusY+1.25,focus.z);
       const back=Math.cos(pitch)*this.distance, shoulder=Math.min(.58,this.distance*.15);
       const s=Math.sin(this.yaw), c=Math.cos(this.yaw);
       const delta=this.offset.set(back*s+shoulder*c,-Math.sin(pitch)*this.distance,back*c-shoulder*s);
       const length=delta.length();
-      let allowed=clearance(this.origin,delta);
-      if(delta.y<0) allowed=Math.min(allowed,(this.origin.y-.55)*length/-delta.y);
-      // Retract immediately; ease out only when the path clears. The rig carries
-      // horizontal travel directly so orbit and movement never trail the player.
-      this.arm=Math.min(allowed,this.arm+(allowed-this.arm)*blend);
-      camera.position.copy(delta).multiplyScalar(this.arm/length);
-      camera.position.y+=height;
-      this.guest.object3D.visible=this.arm>1.05;
-      if(this.arm<1.05) camera.position.y+=(R.navigation.EYE_HEIGHT-height)*(1-this.arm/1.05);
+      let allowed=clearance(origin,delta);
+      if(delta.y<0) allowed=Math.min(allowed,(origin.y-.55)*length/-delta.y);
+      // Walls and structures: retract immediately so the lens never passes through
+      // them; ease back out only when the path clears.
+      this.arm=snap?allowed:Math.min(allowed,this.arm+(allowed-this.arm)*blend);
+      const lens=this.lens.copy(delta).multiplyScalar(this.arm/length).add(origin);
+      // Palm trunks: slide the lens around the trunk rather than pinning it in place.
+      const slip=avoidTrunks(this.target.copy(lens)).sub(lens);
+      // Move clear quickly (also at sprint speed), then relax back gently.
+      if(snap) this.slip.copy(slip);
+      else this.slip.lerp(slip,1-Math.exp(-(slip.lengthSq()>this.slip.lengthSq()?40:14)*dt));
+      // Easing smooths the path; the trunk boundary itself is a hard limit at any speed.
+      const boom=this.target.copy(lens);
+      avoidTrunks(lens.add(this.slip));
+      // A slid lens must still respect walls and structures (only re-tested when it moved).
+      let reach=this.arm;
+      if(lens.distanceToSquared(boom)>1e-8) {
+        const span=this.span.copy(lens).sub(origin);
+        reach=span.length();
+        const clear=reach>1e-4 ? clearance(origin,span) : reach;
+        if(clear<reach) {lens.copy(origin).addScaledVector(span,clear/reach); reach=clear;}
+      }
+      // In very tight spaces rise smoothly toward eye height; never jump there.
+      const close=clamp(1-reach/1.05,0,1);
+      this.lift=snap?close:this.lift+(close-this.lift)*(1-Math.exp(-7*dt));
+      lens.y+=(feet.y+R.navigation.EYE_HEIGHT-origin.y)*this.lift;
+      // Hide the body only when the lens is inside it; hysteresis prevents flicker.
+      if(snap) this.shown=reach>.95;
+      else if(this.shown ? reach<.85 : reach>1.05) this.shown=!this.shown;
+      this.guest.object3D.visible=this.shown;
+      camera.position.copy(lens).sub(feet);
     }
   }
   R.player={GuestCamera,indexWorld,groundAt,headroom,clearance};

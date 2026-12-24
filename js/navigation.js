@@ -358,7 +358,8 @@
         body.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*(1-Math.exp(-18*dt));
       }
       cam.guest.components['guest-motion']?.move(dt,distance,distance/dt);
-      cam.update(dt);
+      // Accepted travel speed drives the chase camera's realignment strength.
+      cam.update(dt,false,distance/dt);
       R.interactions.updateNearby(time,cam);
     },
 
