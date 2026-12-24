@@ -1,14 +1,84 @@
 # Project Status — ALGORITHM HAVEN RESORT
 
-Milestone 4 implemented and checked locally on 24 December 2026 at `http://localhost/Examination/` using XAMPP Apache and headless Chrome. Development continues; no final deployment has started.
+Milestone 4 implemented and checked locally on 24 December 2026 using XAMPP Apache and headless Chrome. The intended project URL is now `http://localhost/AFrameExams/`; rerun QA after the local web root is mapped to that path. The third-person chase camera was refined later the same day (below). Development continues; no final deployment has started.
 
-## Current milestone: 4 — Animated guest and dual-perspective exploration
+## Milestone 4 refinement 2 — GTA V-inspired third-person polish (24 December 2026, build 4.2.0)
+
+### Review findings (what still prevented the target)
+1. **No free mouse look.** The mouse only turned the camera while a button was held.
+2. **Framing.** The lens aimed at chest height (1.25 m) with a 0.55 m shoulder offset and a 70° FOV, so the guest sat dead centre. On portrait phones the guest filled half the screen and drifted toward the left edge, behind the joystick.
+3. **Character turning.** Facing snapped toward the travel direction (rate 18/s) while velocity changed independently, so reversals flipped at zero speed. Direction changes had no arc or momentum.
+4. **Obstructions.** The boom eased back out at 12/s, causing a "zoom pop" after every pillar or corner. Nothing anticipated an obstacle before the boom hit it.
+5. **Vertical and pitch behaviour.** The view followed the full height of every hop. Pitch never re-levelled, and the ground limit used world Y rather than the floor height.
+6. **The arrival palm.** It stood 0.6 m from the lens and filled a third of the desktop view. On mobile it hid the guest.
+
+### Changes (same `GuestCamera` and `resort-walk`; no new controllers)
+| Area | Change |
+| --- | --- |
+| Framing | Aim point 1.5 m above the feet, so the guest's centre sits about 61% down the screen. Shoulder offset 0.3 m, narrowed on portrait screens and in close. Default boom 4.0 m (zoom 2.4–6.5 m). Third-person vertical FOV 62°; portrait widens until the horizontal FOV reaches 50° (max 82°). First person stays at 70°. Sprinting adds +0.3 m distance and +4° FOV, eased. |
+| Rotation | Yaw follows a "towed" term (0.7 × sideways velocity ÷ boom length) plus a small heading term (0.16–0.22 rad/s × sin offset, only for forward-ish travel), eased at 6/s. Travel toward the lens adds nothing. Mouse look, drag or swipe is direct and suspends realignment for 1.2 s, fading back in over 0.6 s. Pitch re-levels to 0.04 after 2.5 s without manual look while travelling. |
+| Mouse look | A plain click on open scenery requests pointer lock. Clicking a marker, door or board still interacts, and dragging still orbits. While locked, mouse motion turns the camera (0.0022 rad/px) and clicks and hover never reach the 3D cursor. Esc releases the cursor without leaving the tour. Panels, the help dialog, exit and window blur also release it. |
+| Character movement | In third person the guest turns toward the input at an eased rate, capped at 12 rad/s near standstill and 9 → 6.5 rad/s from walk to sprint, and travels the way they face. 90° changes keep momentum. A reversal pivots first (speed eases off) instead of flipping or moonwalking. A centripetal lean into turns is capped at about 5°. First person keeps direct strafing. |
+| Obstructions | The direct boom is still a hard limit against walls, roofs and floors. The ground limit is now relative to the floor. Two side probes (±0.22 rad) start closing in before a corner or pillar reaches the boom. The boom closes in fast (18/s) and opens out gently (3.5/s, capped at 2.5 m/s). |
+| Palms | The trunk slide is kept. Palms beside the lens (< 0.9 m) fade with proximity to 3–25% opacity, and palms between the lens and the guest fade to 25%. They restore when clear. Each palm owns its GLB materials, and shadows are unchanged. |
+| Jumps | The camera follows floors and steps smoothly (10/s) but only 30% of a hop. |
+| Animation | Unchanged clips. Walk/run phase still follows accepted travel, so blending tracks the new acceleration and turning. |
+| Cache-busting | Build `?v=4.2.0`. |
+
+A thin-post "slide-around" rule was prototyped and then reverted, because it conflicts with the earlier finding that 388 facade posts and slats need full line-of-sight protection.
+
+### Refinement 2 verification (headless Chrome, software WebGL)
+See the QA results recorded in `HANDOVER.md` §5.
+
+## Milestone 4 refinement — GTA-style chase camera (24 December 2026)
+
+### Problem found during manual testing
+The camera appeared to stay at its original world position while the guest moved. Investigation (headless Chrome, frame-by-frame world positions) found the camera hierarchy was correct (`#camera` is the only camera, a child of `#camera-rig`) and translated with the rig in open space. The symptom had two real causes:
+
+1. **No chase behaviour.** `GuestCamera.yaw` changed only on drag, so the view kept one world heading. S made the guest run straight at the lens; A/D ran across the screen. The camera moved but never got behind the guest.
+2. **The arrival palm pinned the camera.** The palm at (−5.8, 55) sits 3.5 m behind the spawn point on the camera boom. Its padded 6.75 m box retracted the boom instantly, so moving back or left held the lens at z ≈ 54.52 while the guest approached. The boom then collapsed from 3.68 m to 0.67 m, the camera jumped toward eye height and the body was hidden.
+
+A possible secondary factor was stale browser caching: Apache sends no cache headers and the engine scripts had no version query.
+
+### Changes
+| Area | Change |
+| --- | --- |
+| Chase realignment (`js/player.js` `GuestCamera.follow`) | While travelling, yaw eases toward the guest's heading at `pace × sin(offset) × behind`. Rates: 0.40 rad/s walking, 0.62 rad/s sprinting, eased in and out (rate 4/s). Sideways travel makes a wide arc. The effect fades to zero when travelling toward the lens, so walking backwards never swings the camera. |
+| Manual orbit | Drag and swipe stay immediate. Each orbit movement stops auto-turning and suspends it for 1 s, after which it eases back in over 0.5 s. |
+| Follow smoothing | Horizontal focus follows the rig at rate 16/s (about 0.1 m behind a walk, 0.25 m behind a sprint, never more than 0.35 m). The rig still carries the camera every frame. |
+| Palm trunks | Palms are indexed as round trunks (0.3 × scale + 0.14 m lens clearance). The lens slides radially around them, with fast-out/slow-back easing and a hard boundary, instead of pinning or collapsing the boom. Trunks no longer block line of sight. All building and batch geometry keeps full padded boom collision. A generic "slim object" rule was rejected because it would have caught 388 facade posts and slats. |
+| Obstruction handling | Walls still retract the boom immediately. If the guest's focus point brushes an obstacle's padding, that obstacle's true faces are tested instead of returning 0. The rise toward eye height is eased (rate 7/s). Body hiding uses hysteresis (hide below 0.85 m, show above 1.05 m). Interaction line-of-sight tests are unchanged. |
+| Movement (`js/navigation.js`) | `resort-walk` passes accepted travel speed to `GuestCamera.update`. No other movement change. |
+| Cache-busting | `index.html` sets `?v=4.1.0` on all stylesheets and scripts. `js/main.js` reuses its own `?v=` for the nine lazily loaded engine scripts, so there is one place to bump the version. |
+
+### Refinement verification (headless Chrome 1280×760, software WebGL)
+- `node tools/qa.js` **passed** in the final runs (see `HANDOVER.md` §5 for run history), with HTTP 200 and no console errors, page errors, failed requests or HTTP errors. Syntax checks passed for `js/player.js`, `js/navigation.js`, `js/main.js` and `tools/qa.js`.
+- Representative chase measurements, with key holds timed in simulated seconds:
+
+| Test | Result |
+| --- | --- |
+| W 1.8 s | 2.82 m travelled; yaw change 0; boom 3.64–3.71 m; behind ≥ 0.989; body always visible |
+| S 1.8 s past the arrival palm | 2.86 m travelled; yaw change 0.003 rad; boom never below 3.56 m (previously collapsed to 0.67 m); lens ≥ 0.48 m from palm trunks |
+| A / D 2.6 s | 4.0 m wide arc, yaw +0.91 / −0.91 rad; peak turn 0.378 rad/s; boom ≥ 3.5 m; lens ≥ 0.16 m from trunks |
+| Shift+A 2.6 s | 9.2 m, 1.38 rad; peak 0.59 rad/s (faster turn, wider arc); lens ≥ 0.16 m from trunks |
+| A then W | guest heading aligned with camera (offset 0) |
+| Manual orbit | 120 px drag turns −0.46 rad immediately; 0.0 rad auto-turn in the following 0.8 s; −0.45 rad once resumed |
+| Backing into the reception rear wall | boom retracts to 0.06 m; lens never beyond z 16.65 (wall-side limit 16.4); max lift change 0.074 per frame; yaw unchanged |
+| Cache-busting | 17 local files load at v=4.1.0 |
+
+- Existing Milestone 1–4 checks still pass: first person and V in motion, walk/run animation, jump, floors, collisions, doors, E interactions, picking, seven-stop guided tour, 14 destination entries, lighting, tablet layout and touch joystick/swipe. Two QA robustness fixes:
+  - The V-in-motion speed comparison failed intermittently on a one-ulp float difference (`1.5999999999999999 < 1.6`), so it now allows 1e-9.
+  - New chase tests hold keys for simulated rather than wall-clock time. On a heavily loaded machine one run rendered only 8 frames in 3.2 s.
+- Screenshots reviewed: `walking.jpg` (camera behind and above the guest) and `wall-back.jpg` (lens at eye height in front of the wall, no see-through).
+- **Not yet verified:** a manual play test in a real browser and on physical touch devices. The landing-page link checks (`qa.js` lines 40–48, unchanged) failed twice while the machine was under 81–85% CPU load and passed in every other run.
+
+## Milestone 4 — Animated guest and dual-perspective exploration
 
 | Area | Implemented |
 | --- | --- |
 | Character | Original 220,828-byte `assets/models/guest.glb`, 13 joints, 5,440 triangles. `tools/build-guest.py` generates the skinned guest and Idle, Walk and Run animations. |
 | Movement | Camera-relative walking and running, eased turning, acceleration/braking, floor sampling, gravity and clearance-limited Space hop on the existing collision rig. |
-| Camera | Third person by default. Drag or swipe to orbit, wheel to zoom, V or eye button to switch to first person. Padded obstruction tests retract the camera in tight spaces. |
+| Camera | Third person by default, with a chase camera that follows and realigns behind the guest (see refinement above). Drag or swipe to orbit, wheel to zoom, V or eye button to switch to first person. Padded obstruction tests retract the camera in tight spaces. |
 | Interaction | E or contextual action button for nearby objects, existing direct picking and HUD travel. Virtual joystick and simultaneous touch look. |
 
 ### Milestone 4 verification
@@ -67,6 +137,7 @@ Milestone 4 implemented and checked locally on 24 December 2026 at `http://local
 
 ## Scope limits
 
+- Chase-camera feel is tuned by measurement in headless Chrome; manual tuning in a real browser is still pending. A palm trunk may briefly come between the lens and the guest. In rare cases a wall clamp applied after a trunk slide could place the lens close to a trunk.
 - Navigation samples ground-level surfaces and low steps. Body and camera obstacles are approximate; small decorations, plants and limb contacts are not individually simulated. Very close obstructions can temporarily hide the third-person body. The pool is viewable from the deck; swimming is not simulated.
 - Villa upper balcony and conference stage are architectural rather than walkable areas.
 - Mobile checks used Chrome emulation. Real phones, headsets, other browser engines and sustained frame rates have not been verified.

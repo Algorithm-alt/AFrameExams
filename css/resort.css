@@ -29,6 +29,7 @@ progress::-webkit-progress-value{background:var(--gold);transition:width .2s}
 #touch-pad i{width:42%;aspect-ratio:1;border-radius:50%;background:#10392fe8;border:2px solid var(--gold);box-shadow:0 4px 12px #001d1944;pointer-events:none}
 #control-hint,#hud #interact{position:absolute;bottom:96px;background:#092c25dc;border:1px solid #fff4;border-radius:24px;left:50%;transform:translateX(-50%);white-space:nowrap}
 #control-hint{font-size:11px;padding:7px 16px;pointer-events:none}
+body.mouse-look #cursor-tooltip{display:none}
 #hud #interact{color:var(--gold);font-weight:600}
 #hud #interact:hover{background:var(--gold);color:var(--ink)}
 #interact kbd{font:inherit;border:1px solid;border-radius:5px;padding:0 5px}

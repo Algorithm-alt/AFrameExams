@@ -6,13 +6,17 @@ The next session must read `HANDOVER.md`, `PROJECT_STATUS.md` and `DEVELOPMENT_P
 ## 1. PROJECT IDENTITY
 
 - **Project name:** ALGORITHM HAVEN RESORT — interactive virtual tourist resort and hospitality website for the practical examination.
-- **Project directory:** `C:\xampp\htdocs\Examination`
-- **Local URL:** `http://localhost/Examination/` (XAMPP Apache)
+- **Project directory:** `C:\xampp\htdocs\AFrameExams`
+- **Local URL:** `http://localhost/AFrameExams/` (XAMPP Apache)
 - **Stack:** HTML5, CSS3, JavaScript ES6+ classic scripts sharing `window.Resort`, no build step.
 - **Framework:** A-Frame 1.7.0 vendored locally at `vendor/aframe.min.js` (bundles Three.js; no runtime CDN dependency).
 - **Development tools:** Node v24.22.3 (`tools/build-models.js`, `tools/qa.js` with `puppeteer-core@23`), Python 3.14.5 + Pillow + NumPy (`tools/generate-textures.py`, `tools/build-guest.py`).
 - **Visual identity:** luxury tropical palette `#123B2D`, `#D6B56D`, `#F5F0E6`, `#263B42`.
-- No git repository; no commits or pushes have been made. No final deployment has started.
+- **Git:** this *is* a git repository (the earlier "no git repository" note was wrong).
+  - Branch `main`, tracking `origin` = `https://github.com/Algorithm-alt/virtual-tourist-resort.git`.
+  - Commits: `5a18dbb` Add virtual tourist resort project; `115bd8b` Enhance virtual resort experience; `62f74d1` Improve resort visitor experience (2026-12-24 22:39 UTC). `62f74d1` contains the chase-camera refinement code, `tools/qa.js` and `README.md`. It was committed and pushed outside the assistant session, and `main` showed as in sync with `origin/main` at that point.
+  - The documentation updates to `PROJECT_STATUS.md`, `DEVELOPMENT_PLAN.md` and `HANDOVER.md` made after that commit are **uncommitted** in the working tree.
+- No final deployment has started.
 
 ## 2. COMPLETED MILESTONES
 
@@ -54,7 +58,7 @@ The next session must read `HANDOVER.md`, `PROJECT_STATUS.md` and `DEVELOPMENT_P
 - `update(dt, snap)` sets `camera.rotation.set(this.pitch-.21, this.yaw, 0, 'YXZ')`, computes a shoulder-offset boom behind `yaw` (`back = cos(pitch)*distance`, `shoulder = min(.58, distance*.15)`), and places it relative to the rig at focus height `1.25`.
 - Obstruction uses `clearance(origin, delta)` against 8 m spatial-grid boxes extracted by `indexWorld` before `resort-architecture` clears instance matrices, plus three rotated door-leaf boxes. Padded boxes are expanded by 0.15 m; camera arm retracts immediately and eases back at `1-exp(-12*dt)`.
 - Guest body is hidden when `arm <= 1.05`; camera height blends toward eye height in very tight spaces.
-- **Important gap:** `cam.yaw` changes only from drag input. There is currently no automatic realignment of `yaw` behind the character's heading or velocity, so the camera is an orbit camera attached to the rig rather than a GTA-style chase camera that follows and realigns behind the character.
+- **Resolved by the chase-camera refinement (see §4 and `PROJECT_STATUS.md`). Original note:** `cam.yaw` changes only from drag input. There is currently no automatic realignment of `yaw` behind the character's heading or velocity, so the camera is an orbit camera attached to the rig rather than a GTA-style chase camera that follows and realigns behind the character.
 
 ### First-person camera implementation
 - When `first === true`, `#camera` is placed at `(0, EYE_HEIGHT, 0)` relative to the rig, `camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ')`, and `#guest` is hidden. It shares the same movement and collision body.
@@ -74,6 +78,22 @@ The next session must read `HANDOVER.md`, `PROJECT_STATUS.md` and `DEVELOPMENT_P
 
 ## 4. CURRENT PROBLEM
 
+**Status update 2 (24 Dec 2026, build 4.2.0, GTA V-inspired polish):** see `PROJECT_STATUS.md` "Milestone 4 refinement 2" for the review findings and the full change table. Summary:
+- **Framing and FOV:** aim point 1.5 m, 0.3 m shoulder, 4.0 m boom, 62° FOV with portrait widening.
+- **Rotation:** towed and heading yaw terms, a 1.2 s manual hold and pitch re-levelling.
+- **Mouse look:** click-to-lock with an Esc guard.
+- **Locomotion:** input-led turning with momentum, pivot-on-reverse and lean.
+- **Obstructions:** side-probe anticipation, gentle ease-out, palm occluder fading and damped hops.
+
+Tuning constants are at the top of `js/player.js` (`PIVOT`, `TILT`, `SHOULDER`, `ZOOM`, `FOV`, `DRAG`, `WHISKER`, `SOFT`, `ORBIT_HOLD`, `RESUME`, `LEVEL_HOLD`, `LEVEL_PITCH`, gains). Turn rates and alignment are in `resort-walk.tick` (`js/navigation.js`). **Manual play testing in a real browser is still required**, as is a check of real pointer lock, which headless QA can only stub.
+
+**Status update (24 Dec 2026, chase-camera refinement):** the root causes were found and fixed in `js/player.js` and `js/navigation.js`.
+- **Causes:** (a) yaw never followed the guest; (b) the palm at (−5.8, 55), 3.5 m behind the spawn point, pinned the lens and collapsed the boom to 0.67 m; (c) possible stale script cache.
+- **Fixes:** speed-dependent chase realignment with a 1 s manual-orbit hold; palm trunks avoided by radial lens slide; smooth eye-height lift and body-hide hysteresis; bounded focus lag; `?v=` cache-busting.
+- **Testing:** automated QA passes, including the new sustained four-direction chase tests. **A manual play test in a real browser is still required** to confirm the feel. Details and measurements are in `PROJECT_STATUS.md`; tuning constants are `ORBIT_HOLD`, `FOLLOW_RATE`, `MAX_LAG` and `LENS` at the top of `js/player.js`, and the pace/behind curves in `GuestCamera.follow`.
+
+Original problem description:
+
 Manual testing indicates the third-person camera **does not yet provide the intended GTA-style chase-camera behaviour**, even though automated `tools/qa.js` passes.
 
 Desired behaviour:
@@ -90,12 +110,39 @@ Current mismatch to investigate first:
 
 ## 5. TESTING
 
-- **Browser and environment:** headless Chrome via `puppeteer-core@23` at `C:\Users\baido\AppData\Local\Temp\opencode\qa\node_modules`, software WebGL (`--use-gl=angle --use-angle=swiftshader` style options), XAMPP Apache `http://localhost/Examination/`; viewports 1280×760, 900×1024 and emulated touch 390×844. Standard QA: set `QA_SCREENSHOTS` to an existing directory and `NODE_PATH` to QA `node_modules`, then `node tools/qa.js` (or `--capture` to refresh previews).
+- **Browser and environment:** headless Chrome via `puppeteer-core@23` at `C:\Users\baido\AppData\Local\Temp\opencode\qa\node_modules`, software WebGL (`--use-gl=angle --use-angle=swiftshader` style options), XAMPP Apache target `http://localhost/AFrameExams/`; viewports 1280×760, 900×1024 and emulated touch 390×844. Standard QA: set `QA_SCREENSHOTS` to an existing directory and `NODE_PATH` to QA `node_modules`, then `node tools/qa.js` (or `--capture` to refresh previews).
 - **Tests performed:** syntax checks on all modified JS modules and `tools/qa.js`; final full `tools/qa.js` pass; visual inspection of `guest.jpg`, `walking.jpg`, `running.jpg`, `first-person.jpg`, `wall.jpg`, `villa-inside.jpg`, `mobile-tour.jpg`, `mobile-guide.jpg`, `tour-guide.jpg`; earlier `--capture` runs for all seven facilities and villa cards from Milestones 2–3.
-- **Actual automated results:** `PASS http://localhost/Examination/`, HTTP 200, no console errors, uncaught page errors, failed asset requests or HTTP error responses. `Guest: { bones: 13, clips: [ 'Idle', 'Walk', 'Run' ], triangles: 5440 }`. `Scene: { version: '1.7.0', models: 68, colliders: 211, renderer: { frame: 11, calls: 280, triangles: 287942, points: 0, lines: 0 }, water: 'ah_water', facilities: 7, markers: 7, pathsClear: true }`. `Website: { villas: 2, villaImages: [ true, true ], diningFacts: 4, experiences: 4, cardLinks: 7, placeholders: 3, inquiryTypes: 6 }`. Confirmed planted clip keys (<1 mm error), idle motion, walk/run blending, turning, jump, floors, camera retraction at wall, V in motion, E/proximity interactions, villa door traversal, 7 guided stops, 18 website links, 14 entry buttons, lighting and mobile touch controls.
-- **Known failures / incomplete tests:** manual play feel of third-person camera fails the intended chase-camera behaviour (section 4); automated QA checks mechanics, not feel. `--capture` was not re-run after the guest integration, so facility previews are from Milestone 3's live first-person scene. Physical phones, headsets, other browser engines, OS clipboard permissions and sustained frame-rate profiling are untested. Renderer counters are single-frame samples, not a performance benchmark.
+- **Previous automated results (before the path adjustment):** `PASS` at the former local URL, HTTP 200, no console errors, uncaught page errors, failed asset requests or HTTP error responses. `Guest: { bones: 13, clips: [ 'Idle', 'Walk', 'Run' ], triangles: 5440 }`. `Scene: { version: '1.7.0', models: 68, colliders: 211, renderer: { frame: 11, calls: 280, triangles: 287942, points: 0, lines: 0 }, water: 'ah_water', facilities: 7, markers: 7, pathsClear: true }`. `Website: { villas: 2, villaImages: [ true, true ], diningFacts: 4, experiences: 4, cardLinks: 7, placeholders: 3, inquiryTypes: 6 }`. Confirmed planted clip keys (<1 mm error), idle motion, walk/run blending, turning, jump, floors, camera retraction at wall, V in motion, E/proximity interactions, villa door traversal, 7 guided stops, 18 website links, 14 entry buttons, lighting and mobile touch controls. Rerun QA after serving the project at `http://localhost/AFrameExams/`.
+- **Chase-camera refinement QA history (24 Dec 2026):**
+  - Development runs exposed and fixed:
+    - a sideways yaw-step threshold that depended on frame rate (now a rate in rad/s);
+    - jitter from wall-clock timing (now A-Frame's simulation clock);
+    - a sprint lens-to-trunk gap of 2.2 cm (now a hard trunk boundary, 16 cm);
+    - an intermittent pre-existing V-in-motion failure caused by a one-ulp float difference (1e-9 tolerance added).
+  - Under 81–85% CPU load, one run rendered 8 frames in 3.2 s. The chase tests now hold keys for simulated time. Two runs failed in the unchanged landing-page link checks (`qa.js` lines 40–48: "Node is not clickable" and a 3000 ms hash wait).
+  - The three runs that followed passed against the former local root. **The final three consecutive clean runs against the finished code all passed.**
+- **Known failures / incomplete tests:** the landing-page link checks can time out when the machine is under heavy CPU load (pre-existing, not changed). The chase camera has **not** yet been play-tested manually in a real browser or on physical touch devices. Earlier note: manual play feel of third-person camera fails the intended chase-camera behaviour (section 4); automated QA checks mechanics, not feel. `--capture` was not re-run after the guest integration, so facility previews are from Milestone 3's live first-person scene. Physical phones, headsets, other browser engines, OS clipboard permissions and sustained frame-rate profiling are untested. Renderer counters are single-frame samples, not a performance benchmark.
+
+- **Refinement 2 QA (build 4.2.0):** `tools/qa.js` gained checks for:
+  - framing (NDC position of feet, hip and head) on desktop and portrait;
+  - third-person, first-person and portrait FOV;
+  - per-frame "guest on screen" tracking in all chase runs;
+  - W→D turn momentum and turn rate;
+  - reverse pivot, jump damping and boom ease-out when leaving a wall;
+  - arrival-palm fade and restore;
+  - mouse-look wiring (pointer lock API stubbed).
+
+  Final runs are recorded in the session report.
 
 ## 6. NEXT DEVELOPMENT TASK
+
+**Steps 1–2 below are implemented; step 3 has automated QA and documentation done, but the manual real-browser check is outstanding.** Next:
+- Have the user play-test the chase camera and tune the constants if needed.
+- Optionally run `node tools/qa.js --capture` (it rewrites the facility images in `assets/images/`).
+- Then continue with Milestone 5 (optimisation and performance measurement).
+- Bump `?v=` in `index.html` whenever shipped JS/CSS changes.
+
+Original task:
 
 Refine the existing third-person camera and character movement system in `js/player.js` and `js/navigation.js`, **not rebuild it**:
 1. Make `GuestCamera` behave as a chase camera behind and slightly above the character: smooth follow and realignment behind character heading/travel while keeping mouse-controlled orbit and camera-relative movement.
@@ -114,7 +161,7 @@ Refine the existing third-person camera and character movement system in `js/pla
 
 ## 8. PROJECT STATE
 
-- **Uncommitted changes:** entire project is unversioned (not a git repo). All files are saved on disk.
+- **Version control:** git repo on `main` with remote `origin` (see §1). Latest commit is `62f74d1`, which includes the chase-camera code. Uncommitted: the documentation updates to `PROJECT_STATUS.md`, `DEVELOPMENT_PLAN.md` and `HANDOVER.md`. Shipped build version is `?v=4.1.0`.
 - **Documentation status:** `README.md`, `PROJECT_STATUS.md`, `DEVELOPMENT_PLAN.md` and `documentation/asset-attributions.md` were updated for Milestone 4 implementation and automated QA results; they do **not** yet record the manual third-person chase-camera problem from section 4. `HANDOVER.md` is the authoritative note for the immediate next task.
 - **Outstanding tasks:** refine third-person chase-camera behaviour; verify manually and with QA; update `PROJECT_STATUS.md` and `DEVELOPMENT_PLAN.md`; optional `node tools/qa.js --capture` to refresh previews after camera changes; later supply verified contact details, backend enquiry service, physical-device/VR checks and final deployment documentation.
 - **Key implementation decisions:** keep the existing `#camera-rig` as the shared foot position; keep indexed world boxes instead of rendered-mesh raycasts; keep third person as default; keep proximity-aware interactions; keep all asset generation reproducible via `tools/build-models.js`, `tools/build-guest.py` and `tools/generate-textures.py`.

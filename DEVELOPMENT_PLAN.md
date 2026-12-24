@@ -1,11 +1,11 @@
 # ALGORITHM HAVEN RESORT — Development Plan
 
 > Interactive virtual tourist resort built with A-Frame 1.7.0 (WebXR) for the practical examination.
-> Project root: `C:\xampp\htdocs\Examination` — local URL: `http://localhost/Examination/`
+> Project root: `C:\xampp\htdocs\AFrameExams` — local URL: `http://localhost/AFrameExams/`
 
 ## 1. Starting Point (Inspection Result)
 
-The supplied `Examination` folder contained only an empty scaffold:
+The supplied project folder contained only an empty scaffold:
 
 - `index.html`, `README.md` — 0 bytes
 - `css/style.css`, `js/main.js`, `js/components.js`, `js/interactions.js`, `js/navigation.js` — 0 bytes
@@ -86,7 +86,7 @@ documentation/              Academic documentation, asset attributions, screensh
 | 1 | **Foundation + first playable slice**: terrain/sky/paths/landscaping, reception, pool & relaxation, garden promenade, palms/furniture, first-person navigation & collision, luxury landing + tour HUD + loader, shared-material / interactive / facility-info / document navigation / water / day-night components, info panel | Done |
 | 2 | **Four additional facilities**: villas with interactive doors, restaurant, conference centre, fitness centre, connecting paths, signage, info boards and seven-facility HUD/guided tour | Done |
 | 3 | Hospitality website, local enquiry drafts, contact placeholders, facility links and guided commentary with playback controls | Done |
-| 4 | Animated resort guest, dual-perspective exploration, collision-aware camera, joystick and proximity interaction | Implemented and checked locally |
+| 4 | Animated resort guest, dual-perspective exploration, collision-aware camera, joystick and proximity interaction; refinement: GTA-style chase camera, palm-trunk avoidance, smooth obstruction lift, cache-busting | Implemented and automated QA passed; manual camera-feel test pending |
 | 5 | Optimization pass, automated QA, performance measurements | Planned |
 | 6 | Academic documentation HTML/PDF, attribution register, deployment guide, README, final ZIP check | Planned |
 
@@ -95,7 +95,7 @@ documentation/              Academic documentation, asset attributions, screensh
 - Runtime: A-Frame 1.7.0 (local copy; bundles three.js). No other runtime libraries.
 - Asset generation (development only): Node 24 (`tools/build-models.js`), Python 3.14 + Pillow + NumPy (`tools/generate-textures.py`).
 - QA (development only): `puppeteer-core` driving installed Chrome headless.
-- Server: XAMPP Apache (already serving `http://localhost/Examination/`). No PHP/backend required; the app is static and works from any sub-directory.
+- Server: XAMPP Apache, serving the project at `http://localhost/AFrameExams/`. No PHP/backend required; the app is static and works from any sub-directory.
 
 ## 7. Performance Risks & Mitigations
 
@@ -112,7 +112,7 @@ documentation/              Academic documentation, asset attributions, screensh
 
 ## 8. Definition of Done for Milestone 1
 
-- Landing page loads from `http://localhost/Examination/` with no console errors and responsive layout.
+- Landing page loads from `http://localhost/AFrameExams/` with no console errors and responsive layout.
 - Entering the tour builds the scene, shows real loading progress, then opens at the arrival plaza.
 - Reception, pool deck and garden promenade are fully modelled and walkable; walls, water and furniture collide.
 - At least 2 (target: 10) custom A-Frame components registered; facility info panel opens from 3D markers/plaques and the menu.
@@ -124,7 +124,7 @@ documentation/              Academic documentation, asset attributions, screensh
 - All seven facilities present with distinct architecture, content, markers and information boards.
 - New paths connect the western and northern grounds without blocking existing viewpoints or colliders.
 - Static geometry is instanced with shared materials; no new runtime dependencies; point-light count kept modest.
-- Automated checks confirm 7 facilities, 7 markers, unobstructed viewpoints, working doors/panels/lighting/tour and zero browser errors at `http://localhost/Examination/`.
+- Automated checks should confirm 7 facilities, 7 markers, unobstructed viewpoints, working doors/panels/lighting/tour and zero browser errors at `http://localhost/AFrameExams/`.
 
 ## 10. Milestone 4 controller architecture
 
@@ -133,4 +133,26 @@ documentation/              Academic documentation, asset attributions, screensh
 - `guest-motion` blends three embedded clips with the existing Three.js animation mixer. Walk and run phase follows accepted travel (1.52 m and 2.64 m per cycle); facing follows actual motion. No separate animation runtime is required.
 - Before instancing clears its matrices, `indexWorld` extracts low walking surfaces and bins nearby obstruction boxes by 8 m cells. The camera checks a padded segment against local boxes and the three door leaves. Its shoulder boom retracts immediately and eases back towards the selected 2.6–6.25 m zoom. First-person eye height is 1.64 m above the feet.
 - The existing A-Frame cursor still picks scene objects. E and the touch button rank nearby, forward-facing targets by distance and direction, check structural visibility, then use the same `interactive-object` dispatch. Prompts refresh at most every 100 ms during normal walking; activation rechecks the target.
-- Next verification: longer hardware frame-time runs, physical touch devices, browser coverage and narrow-space camera edge cases. See `PROJECT_STATUS.md` for actual test scope.
+- **Chase camera (refinement):** `GuestCamera.follow(dt, speed)` eases `yaw` toward the guest's heading using `pace(speed) × sin(heading − yaw) × behind(cos)`, where pace is 0.40 rad/s walking and 0.62 rad/s sprinting. It is eased at 4/s and capped so it never overshoots.
+  - Movement stays camera-relative, so holding A/D traces a wide arc (about 4.4 m radius walking, 6.7 m sprinting).
+  - Travel toward the lens fades the turn to zero.
+  - Drag or swipe input zeroes the turn and suspends it for 1 s (`ORBIT_HOLD`), then it ramps back over 0.5 s.
+  - `resort-walk.tick` passes accepted horizontal travel speed. First person never auto-turns.
+- **Lens placement:** each frame the lens is built in world space and written as `#camera`'s local offset under `#camera-rig`. The steps are:
+  1. Bounded horizontal focus lag (rate 16/s, at most 0.35 m).
+  2. Boom clearance against padded batch boxes, info boards, umbrellas and door leaves, with instant retraction and easing back out at 12/s.
+  3. Radial slide around palm trunks (circles of 0.3 × scale + 0.14 m), eased fast-out/slow-back and then enforced as a hard boundary.
+  4. A wall re-check, only when the slide moved the lens.
+  5. An eased lift toward eye height below a 1.05 m reach.
+  6. Body hiding with hysteresis.
+- **Why only palms slide:** a generic "slim obstacle" rule was measured and rejected. 388 batch posts, mullions and slats of 0.8 m or less form building facades, and they must keep full line-of-sight protection.
+- **Cache-busting:** `index.html` holds the single build version (`?v=4.1.0`), and `js/main.js` appends its own query to the lazily loaded engine scripts. Bump the version in `index.html` on every release.
+- **QA (`tools/qa.js`):** sustained W/A/S/D and sprint-arc tests sample every frame in simulated time. They check tracking, boom distance, behind-ness, yaw rate, trunk clearance, heading alignment, the manual-orbit hold and resume, backing into the reception wall, and the cache-busting versions.
+- **Refinement 2 (build 4.2.0)** supersedes the chase rates, boom length, 12/s ease-out and facing rule above. The full list is in `PROJECT_STATUS.md`:
+  - camera aimed 1.5 m above the feet with a 0.3 m shoulder, a 4 m boom and adaptive FOV;
+  - towed and heading yaw terms with a 1.2 s manual hold and pitch re-levelling;
+  - pointer-lock mouse look;
+  - input-led turning with momentum and pivot-on-reverse;
+  - side-probe obstruction anticipation with a gentle ease-out;
+  - palm occluder fading and damped hops.
+- Next verification: manual chase-camera feel in a real browser (desktop and touch), longer hardware frame-time runs, physical touch devices, browser coverage and narrow-space camera edge cases. See `PROJECT_STATUS.md` for actual test scope.

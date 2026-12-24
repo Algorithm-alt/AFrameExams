@@ -3,7 +3,7 @@ const puppeteer = require('puppeteer-core');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const capture = process.argv.includes('--capture');
-const url = 'http://localhost/Examination/';
+const url = 'http://localhost/AFrameExams/';
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
 
 async function run(browser) {
@@ -192,6 +192,28 @@ async function run(browser) {
   const idle=await controller();
   assert(!idle.firstPerson && idle.visible && idle.grounded && idle.arm>3 && idle.animation==='Idle');
   assert.equal(idle.y,.09);
+  // Framing: guest fully visible, horizontally central (subtle shoulder offset) and
+  // slightly below the centre of the screen. NDC: x right, y up, both -1..1.
+  const framing=()=>page.evaluate(()=>{
+    const rig=document.getElementById('camera-rig'), lens=rig.sceneEl.camera;
+    lens.updateWorldMatrix(true,false);
+    const inverse=lens.matrixWorld.clone().invert(), p=rig.object3D.position;
+    const ndc=y=>{const v=new THREE.Vector3(p.x,p.y+y,p.z).applyMatrix4(inverse).applyMatrix4(lens.projectionMatrix);return [+v.x.toFixed(3),+v.y.toFixed(3)];};
+    return {feet:ndc(0),hip:ndc(.95),head:ndc(1.8),fov:+lens.fov.toFixed(2),aspect:+lens.aspect.toFixed(2)};
+  });
+  const framed=await framing();
+  console.log('Framing:',framed);
+  assert(Math.abs(framed.hip[0])<.15 && framed.hip[0]<0,'Guest horizontally central with a subtle right-shoulder lens');
+  assert(framed.hip[1]<-.05 && framed.hip[1]>-.4,'Guest centre slightly below the middle of the screen');
+  assert(framed.head[1]<.5 && framed.feet[1]>-.85,'Guest fully visible with headroom');
+  assert(Math.abs(framed.fov-62)<.5,'Third-person field of view');
+  // The palm beside the arrival point fades rather than filling the frame.
+  const arrivalPalm=()=>{
+    const el=[...document.querySelectorAll('[data-model="palm"]')].find(e=>Math.hypot(e.object3D.position.x+5.8,e.object3D.position.z-55)<.2);
+    let opacity=1; el.getObject3D('mesh').traverse(n=>{if(n.isMesh) opacity=Math.min(opacity,n.material.opacity);});
+    return opacity;
+  };
+  assert(await page.evaluate(arrivalPalm)<.3,'Arrival palm beside the lens must fade');
   await frame();
   assert.notEqual((await controller()).pose,idle.pose);
   await page.evaluate(()=>Resort.animations.setTimePreset('day'));
@@ -229,6 +251,7 @@ async function run(browser) {
   assert(walking.camera[2]<idle.camera[2]);
   await snapshot('walking');
   await page.keyboard.press('v'); await frame();
+  assert.equal(await page.evaluate(()=>document.querySelector('a-scene').camera.fov),70,'First-person field of view');
   const movingFirst=await controller();
   // Speeds are recomputed from sin/cos each tick; allow one-ulp float noise.
   assert(movingFirst.firstPerson && movingFirst.z<walking.z && movingFirst.speed>=walking.speed-1e-9,
@@ -294,7 +317,8 @@ async function run(browser) {
     const rig=document.getElementById('camera-rig'), cam=rig.components['resort-walk'].camera;
     const palms=[...document.querySelectorAll('[data-model="palm"]')]
       .map(el=>[el.object3D.position.x,el.object3D.position.z,.27*el.object3D.scale.x]);
-    const scene=rig.sceneEl, lens=new THREE.Vector3(), out=[], limit=performance.now()+ms*10+5000;
+    const scene=rig.sceneEl, walk=rig.components['resort-walk'], view=scene.camera;
+    const lens=new THREE.Vector3(), point=new THREE.Vector3(), inverse=new THREE.Matrix4(), out=[], limit=performance.now()+ms*10+5000;
     let sim=0, last=scene.time;
     (function sample() {
       sim+=Math.min(80,scene.time-last); last=scene.time;
@@ -302,8 +326,14 @@ async function run(browser) {
       cam.camera.getWorldPosition(lens);
       let trunk=Infinity;   // gap between the lens and the nearest rendered palm trunk base
       for(const [x,z,r] of palms) trunk=Math.min(trunk,Math.hypot(lens.x-x,lens.z-z)-r);
-      out.push({t:sim,x:p.x,z:p.z,lx:lens.x,ly:lens.y-p.y,lz:lens.z,yaw:cam.yaw,
-        body:cam.guest.object3D.rotation.y,visible:cam.guest.object3D.visible,arm:cam.arm,lift:cam.lift,trunk});
+      // Screen position of the guest's feet and head (NDC) in the frame being rendered.
+      view.updateWorldMatrix(true,false);
+      inverse.copy(view.matrixWorld).invert();
+      const ndc=y=>point.set(p.x,p.y+y,p.z).applyMatrix4(inverse).applyMatrix4(view.projectionMatrix).toArray();
+      const [fx,fy,fz]=ndc(0), [hx,hy,hz]=ndc(1.8);
+      out.push({t:sim,x:p.x,y:p.y,z:p.z,lx:lens.x,ly:lens.y-p.y,cy:lens.y,lz:lens.z,yaw:cam.yaw,speed:Math.hypot(walk.vx,walk.vz),
+        body:cam.guest.object3D.rotation.y,visible:cam.guest.object3D.visible,arm:cam.arm,lift:cam.lift,trunk,
+        offscreen:Math.max(Math.abs(fx),Math.abs(fy),Math.abs(hx),Math.abs(hy))>1 || fz>1 || hz>1, frameX:Math.max(Math.abs(fx),Math.abs(hx))});
       if(sim<ms && performance.now()<limit) requestAnimationFrame(sample); else resolve(out);
     })();
   }),ms);
@@ -311,19 +341,27 @@ async function run(browser) {
   const summarise=s=>{
     const a=s[0], b=s.at(-1);
     const r={frames:s.length,seconds:(b.t-a.t)/1000,travel:Math.hypot(b.x-a.x,b.z-a.z),yaw:wrap(b.yaw-a.yaw),
-      heading:Math.abs(wrap(b.body-b.yaw)),boomMin:Infinity,boomMax:0,behindMin:1,yawStep:0,yawRate:0,liftStep:0,trunk:Infinity,hidden:0};
+      heading:Math.abs(wrap(b.body-b.yaw)),boomMin:Infinity,boomMax:0,behindMin:1,yawStep:0,yawRate:0,liftStep:0,trunk:Infinity,hidden:0,
+      offscreen:0,frameX:0,speedMin:Infinity,bodyRate:0,armGrow:0};
     s.forEach((p,i)=>{
       const dx=p.lx-p.x, dz=p.lz-p.z, boom=Math.hypot(dx,dz);
       r.boomMin=Math.min(r.boomMin,boom); r.boomMax=Math.max(r.boomMax,boom);
-      // 1 = directly behind the orbit heading; the 0.58 m shoulder offset alone gives ~0.99.
+      // 1 = directly behind the orbit heading; the 0.3 m shoulder offset alone gives ~0.997.
       r.behindMin=Math.min(r.behindMin,(dx*Math.sin(p.yaw)+dz*Math.cos(p.yaw))/boom);
       r.trunk=Math.min(r.trunk,p.trunk);
+      r.speedMin=Math.min(r.speedMin,p.speed);
       if(!p.visible) r.hidden++;
+      else {
+        if(p.offscreen) r.offscreen++;
+        r.frameX=Math.max(r.frameX,p.frameX);
+      }
       if(i) {
-        const step=Math.abs(wrap(p.yaw-s[i-1].yaw));
+        const step=Math.abs(wrap(p.yaw-s[i-1].yaw)), dt=Math.max(.016,(p.t-s[i-1].t)/1000);
         r.yawStep=Math.max(r.yawStep,step);
         // Frame-rate independent smoothness: peak automatic turn rate in rad/s.
-        r.yawRate=Math.max(r.yawRate,step/Math.max(.016,(p.t-s[i-1].t)/1000));
+        r.yawRate=Math.max(r.yawRate,step/dt);
+        r.bodyRate=Math.max(r.bodyRate,Math.abs(wrap(p.body-s[i-1].body))/dt);
+        r.armGrow=Math.max(r.armGrow,(p.arm-s[i-1].arm)/dt);
         r.liftStep=Math.max(r.liftStep,Math.abs(p.lift-s[i-1].lift));
       }
     });
@@ -348,15 +386,19 @@ async function run(browser) {
   const [chaseW]=await hold(['w'],1800);
   console.log('Chase W:',chaseW);
   assert(chaseW.travel>1.8 && Math.abs(chaseW.yaw)<.01,'Forward travel and steady heading');
-  assert(chaseW.boomMin>3.2 && chaseW.boomMax<4.1 && chaseW.behindMin>.95 && !chaseW.hidden,'Forward chase distance and position');
-  // Backward toward the lens past the arrival palm: no swing, no pinning, no collapse.
+  assert(chaseW.boomMin>3.5 && chaseW.boomMax<4.5 && chaseW.behindMin>.95 && !chaseW.hidden,'Forward chase distance and position');
+  assert(!chaseW.offscreen && chaseW.frameX<.3,'Guest framed while walking forward');
+  await page.waitForFunction(`(${arrivalPalm})()===1`,{timeout:3000}).catch(()=>assert.fail('Arrival palm restored once the lens moved away'));
+  // Backward toward the lens past the arrival palm: the guest pivots to face the
+  // camera and walks toward it; no swing, no pinning, no collapse.
   await fromStart();
   const [chaseS]=await hold(['s'],1800);
   console.log('Chase S:',chaseS);
-  assert(chaseS.travel>1.8 && Math.abs(chaseS.yaw)<.02 && chaseS.yawStep<.005,'Backward travel must not rotate the camera');
-  assert(chaseS.boomMin>3 && chaseS.behindMin>.9 && !chaseS.hidden,'Arrival palm pinned or collapsed the camera');
+  assert(chaseS.travel>1.8 && Math.abs(chaseS.yaw)<.05 && chaseS.yawStep<.01,'Backward travel must not rotate the camera');
+  assert(chaseS.heading>2.9,'Guest turns to face the camera when walking back');
+  assert(chaseS.boomMin>3 && chaseS.behindMin>.9 && !chaseS.hidden && !chaseS.offscreen,'Arrival palm pinned or collapsed the camera');
   assert(chaseS.trunk>.05,'Lens entered a palm trunk');
-  // Sideways: smooth, wide GTA-style arc in the direction of travel.
+  // Sideways: smooth GTA-style arc in the direction of travel; the guest stays framed.
   const arcs={};
   for(const [key,sign] of [['a',1],['d',-1]]) {
     await fromStart();
@@ -364,7 +406,8 @@ async function run(browser) {
     console.log(`Chase ${key.toUpperCase()}:`,side);
     assert(side.travel>2.4 && side.yaw*sign>.3,`Sideways ${key} realignment`);
     assert(side.travel/Math.abs(side.yaw)>3,`Sideways ${key} arc is too tight`);
-    assert(side.yawRate<.5 && side.boomMin>2.9 && side.behindMin>.9 && !side.hidden && side.trunk>.05,`Sideways ${key} camera`);
+    assert(side.yawRate<.65 && side.boomMin>2.9 && side.behindMin>.9 && !side.hidden && side.trunk>.05,`Sideways ${key} camera`);
+    assert(!side.offscreen && side.frameX<.35,`Sideways ${key} framing`);
     arcs[key]=side;
   }
   // Speed-dependent turning: sprinting turns faster in rad/s, along a wider arc.
@@ -373,7 +416,32 @@ async function run(browser) {
   console.log('Chase Shift+A:',sprintSide);
   const walkRate=arcs.a.yaw/arcs.a.seconds, sprintRate=sprintSide.yaw/sprintSide.seconds;
   assert(sprintRate>walkRate*1.15 && sprintSide.travel/sprintSide.yaw>arcs.a.travel/arcs.a.yaw,'Speed-dependent realignment');
-  assert(sprintSide.yawRate<.75 && sprintSide.behindMin>.9 && !sprintSide.hidden && sprintSide.trunk>.05,'Sprinting arc camera');
+  assert(sprintSide.yawRate<1.3 && sprintSide.behindMin>.9 && !sprintSide.hidden && sprintSide.trunk>.05,'Sprinting arc camera');
+  assert(!sprintSide.offscreen && sprintSide.frameX<.35,'Guest framed while sprinting');
+  // Turning on the move: W then D. The guest carves a short arc with momentum
+  // (never stops dead) at a bounded turn rate, and the camera follows.
+  await fromStart();
+  await page.keyboard.down('w');
+  await track(700);
+  const carveStart=await page.evaluate(()=>document.querySelector('#guest').object3D.rotation.y);
+  await page.keyboard.down('d'); await page.keyboard.up('w');
+  const carveSamples=await track(1000);
+  await page.keyboard.up('d'); await halted();
+  const carve=summarise(carveSamples);
+  const carveTurn=wrap(carveSamples.at(-1).body-carveStart);
+  console.log('Turn W to D:',{speedMin:carve.speedMin,bodyRate:carve.bodyRate,turn:+carveTurn.toFixed(3),yaw:carve.yaw,offscreen:carve.offscreen});
+  assert(carve.speedMin>.3,'Direction change must keep momentum');
+  assert(carve.bodyRate<13 && carveTurn<-1.2,'Turn toward the new direction at a bounded rate');
+  assert(carve.yaw<-.1 && !carve.offscreen,'Camera follows the turn and keeps the guest framed');
+  // Jump: the camera follows only part of a hop so the view does not bounce.
+  await fromStart();
+  const takeoff=await view();
+  await page.keyboard.press('Space');
+  const hop=await track(900);
+  await page.waitForFunction(()=>document.querySelector('#camera-rig').components['resort-walk'].grounded);
+  const guestRise=Math.max(...hop.map(p=>p.y))-takeoff.y, lensRise=Math.max(...hop.map(p=>p.cy))-hop[0].cy;
+  console.log('Jump:',{guestRise:+guestRise.toFixed(3),lensRise:+lensRise.toFixed(3)});
+  assert(guestRise>.3 && lensRise<guestRise*.45,'Camera must damp the hop');
   // Heading alignment: after sideways travel, walking forward puts the guest straight ahead of the lens.
   await fromStart();
   await hold(['a'],1400);
@@ -405,9 +473,45 @@ async function run(browser) {
   console.log('Backing to wall:',{...wallBack,lensMinZ:+lensMinZ.toFixed(3),finalZ:+wallSamples.at(-1).z.toFixed(3)});
   assert(wallSamples.at(-1).z<17.2 && wallBack.boomMin<1,'Guest reached the wall and the boom retracted');
   assert(lensMinZ>16.4,'Camera passed through the reception wall');
-  assert(Math.abs(wallBack.yaw)<.02 && wallBack.liftStep<.2,'Camera snapped while retracting');
+  // The guest pivots to face the lens before walking back (a short real arc), so allow 0.05 rad.
+  assert(Math.abs(wallBack.yaw)<.05 && wallBack.yawStep<.01 && wallBack.liftStep<.2,'Camera snapped while retracting');
   await snapshot('wall-back');
-  console.log('Chase camera: 4-direction tracking, distance, heading, speed arcs, orbit hold, palm and wall OK');
+  // Walking away from the wall: the boom opens out gently, never pops.
+  const [leaveWall]=await hold(['w'],1800);
+  console.log('Leaving wall:',{armGrow:leaveWall.armGrow,boomMax:leaveWall.boomMax,hidden:leaveWall.hidden});
+  // Free space only grows as fast as the guest walks away (1.6 m/s, after the pivot).
+  assert(leaveWall.armGrow<3 && leaveWall.boomMax>1.8,'Boom must ease back out at a bounded rate');
+  // Free mouse look (desktop). Pointer lock cannot be granted to headless Chrome, so
+  // the browser API is stubbed; the handlers under test are the real ones.
+  await fromStart();
+  const look=await page.evaluate(async()=>{
+    const scene=document.querySelector('a-scene'), canvas=scene.canvas;
+    const cam=document.querySelector('#camera-rig').components['resort-walk'].camera;
+    let requested=0, element=null;
+    const original={request:canvas.requestPointerLock, exit:document.exitPointerLock};
+    canvas.requestPointerLock=()=>{requested++; return Promise.resolve();};
+    document.exitPointerLock=()=>{element=null; document.dispatchEvent(new Event('pointerlockchange'));};
+    Object.defineProperty(document,'pointerLockElement',{configurable:true,get:()=>element});
+    const fire=(type,x,y,extra={})=>canvas.dispatchEvent(new PointerEvent(type,{bubbles:true,pointerId:7,pointerType:'mouse',button:0,clientX:x,clientY:y,...extra}));
+    fire('pointerdown',900,160); fire('pointerup',900,160);
+    const clicked=requested;
+    fire('pointerdown',900,160); fire('pointermove',960,160); fire('pointerup',960,160);
+    const dragged=requested;
+    element=canvas; document.dispatchEvent(new Event('pointerlockchange'));
+    const yaw=cam.yaw, pitch=cam.pitch;
+    canvas.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,movementX:100,movementY:-40}));
+    const turned={yaw:yaw-cam.yaw,pitch:cam.pitch-pitch,manual:cam.manual,body:document.body.classList.contains('mouse-look')};
+    document.activeElement.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}));
+    const result={clicked,dragged,turned,released:!cam.locked,tourOpen:!document.querySelector('#tour').hidden};
+    delete document.pointerLockElement;
+    canvas.requestPointerLock=original.request; document.exitPointerLock=original.exit;
+    return result;
+  });
+  console.log('Mouse look:',look);
+  assert(look.clicked===1 && look.dragged===1,'A plain click requests mouse look; a drag does not');
+  assert(Math.abs(look.turned.yaw-.22)<1e-6 && Math.abs(look.turned.pitch-.088)<1e-6 && look.turned.manual===0 && look.turned.body,'Locked mouse motion turns the camera');
+  assert(look.released && look.tourOpen,'Esc releases the cursor without leaving the tour');
+  console.log('Chase camera: framing, 4-direction tracking, turning momentum, jump damping, speed arcs, orbit hold, palm fade, wall and mouse look OK');
   await page.evaluate(()=>Resort.navigation.teleportToStart());
   await frame();
   async function pick(selector,offset=[0,0,0]) {
@@ -501,7 +605,14 @@ async function run(browser) {
   await sleep(1300); await frame();
   assert(await page.$eval('#garden-villa-door',el=>Math.abs(el.object3D.rotation.y)>1.6));
   await page.keyboard.down('w');
-  await page.waitForFunction(()=>Resort.navigation.getView().z < -60.7,{timeout:15000});
+  await page.waitForFunction(()=>Resort.navigation.getView().z < -60.7,{timeout:15000}).catch(async err=>{
+    console.error('Villa walk state:',await page.evaluate(()=>{
+      const w=document.querySelector('#camera-rig').components['resort-walk'];
+      return {view:Resort.navigation.getView(),v:[w.vx,w.vz],keys:w.keys,body:w.camera.guest.object3D.rotation.y,
+        locked:w.camera.locked,blocked:Resort.ui.blocked(),panel:!document.querySelector('#info-panel').hidden};
+    }));
+    throw err;
+  });
   await page.keyboard.up('w'); await frame(); await frame();
   assert(Math.abs((await view()).y-.31)<.001,'Villa floor');
   await snapshot('villa-inside');
@@ -607,6 +718,10 @@ async function run(browser) {
   await click('#primary [data-enter]');
   await page.waitForSelector('#hud:not([hidden])'); await frame();
   await snapshot('mobile-tour');
+  const mobileFrame=await framing();
+  console.log('Mobile framing:',mobileFrame);
+  assert(Math.abs(mobileFrame.hip[0])<.15 && mobileFrame.hip[1]<0 && mobileFrame.head[1]<.6 && mobileFrame.feet[1]>-.85,'Portrait framing');
+  assert(mobileFrame.fov>70,'Portrait field of view widens to keep the resort in view');
   assert.equal(await page.$$eval('a-scene',els=>els.length),1);
   assert(await page.$eval('a-scene',el=>el.isPlaying));
   const forward=await page.$eval('#touch-pad',el=>{const b=el.getBoundingClientRect();return [b.x+b.width/2,b.y+b.height*.2];});

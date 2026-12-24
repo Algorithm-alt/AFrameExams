@@ -17,6 +17,9 @@
   const BOUNDS = { minX: -56, maxX: 56, minZ: -76, maxZ: 62.5 };
   const START = { x: -5, z: 51.5, yaw: -0.18, pitch: 0.065 };
 
+  const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+  const smooth = (x, a, b) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+
   const staticColliders = [];
   const dynamicColliders = new Map();
 
@@ -291,6 +294,7 @@
         this.keys = {};
         this.vx=this.vz=0;
         this.camera.drag=null;
+        this.camera.release();
         this.setVirtualInput(0, 0);
       };
       window.addEventListener('keydown', this.onKeyDown);
@@ -300,6 +304,7 @@
 
     reset: function (view) {
       this.vx=this.vy=this.vz=0;
+      this.lean=0;
       this.grounded=true;
       this.camera.reset(view);
       this.camera.guest.components?.['guest-motion']?.move(0,0,0,true);
@@ -319,6 +324,7 @@
     },
 
     tick: function (time, dtMs) {
+      this.camera.checkLock();
       if (!this.data.enabled || R.ui.blocked()) return;
       const p=this.el.object3D.position;
       const cam=this.camera;
@@ -330,9 +336,31 @@
       const s=Math.sin(cam.yaw), c=Math.cos(cam.yaw);
       const sprint=k.ShiftLeft || k.ShiftRight || Math.hypot(this.virtual.x,this.virtual.y)>.88;
       const scale=(sprint?this.data.sprintSpeed:this.data.speed)/Math.max(1,Math.hypot(moveX,moveZ));
-      const ax=(c*moveX-s*moveZ)*scale-this.vx;
-      const az=(-s*moveX-c*moveZ)*scale-this.vz;
-      const approach=Math.min(1,dt*(moveX||moveZ?13:22)/(Math.hypot(ax,az)||1));
+      // Camera-relative input in world space; its length is the requested speed.
+      const wx=(c*moveX-s*moveZ)*scale, wz=(-s*moveX-c*moveZ)*scale;
+      const wanted=Math.hypot(wx,wz);
+      const body=cam.guest.object3D;
+      const heading=body.rotation.y;
+      let tx=wx, tz=wz, accelerate=wanted>.01;
+      if(cam.first) body.rotation.y=cam.yaw;   // first person strafes directly; the hidden body keeps the view heading
+      else if(wanted>.01) {
+        // Third person: the guest turns toward the input with a bounded, eased turn
+        // rate and travels the way they face, so direction changes become short arcs
+        // with momentum. A reversal pivots first (speed eases off) instead of
+        // flipping on the spot or moonwalking.
+        const now=Math.hypot(this.vx,this.vz);
+        const diff=wrap(Math.atan2(-wx,-wz)-heading);
+        const limit=(now<.6?12:9-2.5*smooth(now,1.6,4))*dt;
+        const turn=Math.max(-limit,Math.min(limit,diff*(1-Math.exp(-15*dt))));
+        body.rotation.y=wrap(heading+turn);
+        const align=Math.max(0,Math.min(1,(Math.cos(diff-turn)+.35)/.85));
+        accelerate=align>.5;
+        tx=-Math.sin(body.rotation.y)*wanted*align;
+        tz=-Math.cos(body.rotation.y)*wanted*align;
+      }
+      const ax=tx-this.vx;
+      const az=tz-this.vz;
+      const approach=Math.min(1,dt*(accelerate?13:22)/(Math.hypot(ax,az)||1));
       this.vx+=ax*approach;
       this.vz+=az*approach;
       const x=p.x,z=p.z;
@@ -351,15 +379,15 @@
         if(this.grounded) { p.y=floor; this.vy=0; }
         else if(this.vy>0 && p.y+1.86>=R.player.headroom(p.x,p.z)) this.vy=0;
       }
-      const distance=Math.hypot(p.x-x,p.z-z);
-      if(distance>1e-5) {
-        const body=cam.guest.object3D;
-        const angle=Math.atan2(x-p.x,z-p.z)-body.rotation.y;
-        body.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*(1-Math.exp(-18*dt));
-      }
-      cam.guest.components['guest-motion']?.move(dt,distance,distance/dt);
-      // Accepted travel speed drives the chase camera's realignment strength.
-      cam.update(dt,false,distance/dt);
+      const distance=Math.hypot(p.x-x,p.z-z), speed=distance/dt;
+      // A subtle lean into turns (about the guest's own forward axis), scaled by
+      // the real centripetal acceleration and capped at ~5 degrees.
+      const lean=cam.first?0:Math.max(-.09,Math.min(.09,.7*speed*wrap(body.rotation.y-heading)/dt/9.8));
+      this.lean+=(lean-this.lean)*(1-Math.exp(-8*dt));
+      body.rotation.z=this.lean;
+      cam.guest.components['guest-motion']?.move(dt,distance,speed);
+      // Accepted travel speed and velocity drive the chase camera's realignment.
+      cam.update(dt,false,speed,(p.x-x)/dt,(p.z-z)/dt);
       R.interactions.updateNearby(time,cam);
     },
 

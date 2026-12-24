@@ -68,7 +68,7 @@
       else {
         R.navigation.teleportToStart();
         setActiveFacility(null);
-        toast(matchMedia('(pointer:coarse)').matches?'Swipe to look · Drag the joystick to move':'Drag to look · Scroll to zoom · Select gold markers');
+        toast(matchMedia('(pointer:coarse)').matches?'Swipe to look · Drag the joystick to move':'Click the scene for mouse look · Drag to look · Select gold markers');
       }
     } catch(err) {
       console.error(err);

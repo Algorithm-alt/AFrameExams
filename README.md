@@ -4,8 +4,8 @@ A hospitality website and A-Frame 1.7.0 walking tour of a fictional tropical res
 
 ## Start the application
 
-1. Keep this directory at `C:\xampp\htdocs\Examination` and start **Apache** in XAMPP.
-2. Open [http://localhost/Examination/](http://localhost/Examination/) in a WebGL 2 browser. Serve over HTTP so the model and texture loaders can fetch their files.
+1. Keep this directory at `C:\xampp\htdocs\AFrameExams` and start **Apache** in XAMPP.
+2. Open [http://localhost/AFrameExams/](http://localhost/AFrameExams/) in a WebGL 2 browser. Serve over HTTP so the model and texture loaders can fetch their files.
 3. Choose **Enter Virtual Tour** to start at the plaza, or choose **Visit in 3D** under a facility. The engine and 3D assets load on demand. All runtime assets are local; there is no build, database or package installation required to visit.
 
 ## Plan a visit
@@ -23,12 +23,12 @@ A hospitality website and A-Frame 1.7.0 walking tour of a fictional tropical res
 
 ## Explore
 
-The tour starts in third person with a chase camera that follows behind and slightly above the guest. While the guest walks, the camera eases back behind them; moving sideways curves into a wide arc, and walking towards the camera does not swing it round. Drag to orbit the guest; automatic realignment pauses for about one second afterwards. The camera pulls in in front of walls and buildings, slides around palm trunks, and rises gently to eye height (temporarily hiding the body) only in very tight spaces. Switch to first person for an eye-level view. Both modes share the same position, velocity, collision boundaries and facility destinations.
+The tour starts in third person with a chase camera behind and slightly above the guest, with a subtle over-the-shoulder offset. The guest is framed slightly below the centre of the screen. The guest turns toward the direction you steer at a bounded rate and carries momentum through direction changes; reversing turns them to face the camera first. Sideways travel swings the camera as if it were towed, and forward travel settles it behind the guest. Walking towards the camera never swings it round. Mouse look, drag or swipe takes over immediately; automatic realignment pauses for 1.2 s afterwards, and the pitch gently re-levels after about 2.5 s of travel without manual look. Sprinting pulls the camera back slightly and widens the view. Hops are damped so the view does not bounce. The camera closes in early and smoothly in front of walls and buildings (side probes anticipate corners) and opens out gently afterwards. It slides around palm trunks and fades palms that stand right beside the lens or between the lens and the guest. It rises to eye height (temporarily hiding the body) only in very tight spaces. Portrait phones get a wider field of view and a centred guest. Switch to first person for an eye-level view. Both modes share the same position, velocity, collision boundaries and facility destinations.
 
 | Action | Control |
 | --- | --- |
 | Change perspective | V or the eye button beside Exit |
-| Look / zoom | Drag the scene with the mouse or swipe; scroll the mouse wheel to zoom in third person |
+| Look / zoom | Click open scenery for free mouse look (Esc releases the cursor; information panels release it automatically), or drag the scene with the mouse, or swipe. Scroll the mouse wheel to zoom in third person. |
 | Move / run | W forward, S backward, A left, D right, or arrow keys. Hold Shift to run. On touch, drag the lower-left joystick and push to the edge to run. Swipe the scene with a second finger to turn. |
 | Jump | Space while grounded with overhead clearance. The short hop cannot bypass walls or pool boundaries. If a button has keyboard focus, click the scene first. |
 | Nearby action | Face an object and press E or tap the contextual action button. Physical objects have a 4.5 m reach; nearby markers have an 8 m prompt. |
