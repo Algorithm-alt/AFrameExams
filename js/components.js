@@ -141,7 +141,7 @@
     },
 
     onClick: function (evt) {
-      if (!this.data.enabled) return;
+      if (!this.data.enabled || (evt && R.interactions.wasDragging?.())) return;
       evt && evt.stopPropagation && evt.stopPropagation();
       const detail = {
         action: this.data.action,
@@ -618,6 +618,13 @@
       const e = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
       this.current = this.startAngle + (this.target - this.startAngle) * e;
       obj.rotation.y = ((this.baseYaw + this.current) * Math.PI) / 180;
+      if (!this.openState && this.collider) {
+        const pos = this.el.sceneEl.querySelector('#camera-rig').object3D.position;
+        if (this.collider.touches(pos.x,pos.z,R.navigation.PLAYER_RADIUS)) {
+          this.open();
+          return;
+        }
+      }
       if (p >= 1) {
         this.animating = false;
         this.current = this.target;
@@ -650,6 +657,15 @@
       const hw = c * (this.data.width / 2) + s * (this.data.thickness / 2);
       const hd = s * (this.data.width / 2) + c * (this.data.thickness / 2);
       this.collider = { id: this.id, x: cx, z: cz, hw: hw, hd: hd, active: !this.openState, tag: 'door' };
+      // Once the doorway opens, keep the rotated leaf solid at its actual hinge.
+      this.collider.touches = (x,z,radius) => {
+        const angle=this.el.object3D.rotation.y;
+        const dx=x-pos.x, dz=z-pos.z;
+        if (Math.abs(dx)>this.data.width+radius || Math.abs(dz)>this.data.width+radius) return false;
+        const cs=Math.cos(angle), sn=Math.sin(angle);
+        const along=Math.max(0,Math.min(this.data.width,dx*cs-dz*sn));
+        return (dx-along*cs)**2+(dz+along*sn)**2 < (radius+.055)**2;
+      };
       R.navigation.addDynamicCollider(this.collider);
     },
 

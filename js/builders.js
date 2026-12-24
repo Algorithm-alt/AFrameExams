@@ -35,7 +35,7 @@
       `${point(x,0,z)} collider-box="w: ${w}; d: ${d}; rot: ${rot}; tag: ${tag}"`,''));
     function solid(m,x,y,z,w,h,d,tag,yaw=0) {
       box(m,x,y,z,w,h,d,yaw);
-      block(x,z,w,d,tag,yaw);
+      if (y-h/2 < 2) block(x,z,w,d,tag,yaw);
     }
     function model(name,x,y,z,yaw=0,size=1) {
       const wind = name === 'palm' ? `sway-animation="amp: 0.65; phase: ${x+z}"` : '';
@@ -77,7 +77,7 @@
       cyl('stone',x,y+0.3,z,0.42,0.6);
       cyl('gold',x,y+0.55,z,0.44,0.06);
       foliage(x,z,0.82,y+0.57);
-      block(x,z,0.8,0.8,'pot');
+      if (y < 2) block(x,z,0.8,0.8,'pot');
     }
     function post(x,z,y=0,h=3.7) {
       cyl('stoneDark',x,y+0.25,z,0.34,0.5);

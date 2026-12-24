@@ -2,7 +2,7 @@
   'use strict';
   // The landing page requires neither WebGL nor the 3D bundle.
   const scripts=['vendor/aframe.min.js','js/materials.js','js/components.js','js/animations.js',
-    'js/navigation.js','js/builders.js','js/interactions.js','js/scene.js'];
+    'js/navigation.js','js/player.js','js/builders.js','js/interactions.js','js/scene.js'];
   let engine;
   R.loadEngine=()=>engine ||= (async()=>{
     for (const src of scripts) {
@@ -15,5 +15,6 @@
       });
     }
   })();
+  R.inquiry.init();
   R.ui.init();
 })(window.Resort);

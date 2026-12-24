@@ -1,5 +1,5 @@
 /*
- * ALGORITHM HAVEN RESORT - navigation service + first-person walk controller.
+ * ALGORITHM HAVEN RESORT - navigation service + dual-perspective walk controller.
  *
  * Collision registry (circle vs expanded AABB), facility teleport with a short fade,
  * an automatic guided tour, and the `resort-walk` component (WASD / arrows / sprint).
@@ -11,9 +11,9 @@
   const AFRAME = window.AFRAME;
 
   const PLAYER_RADIUS = 0.38;
-  const EYE_HEIGHT = 1.7;
-  const WALK_SPEED = 3.4;
-  const SPRINT_SPEED = 6.0;
+  const EYE_HEIGHT = 1.64;
+  const WALK_SPEED = 1.6;
+  const SPRINT_SPEED = 4.0;
   const BOUNDS = { minX: -56, maxX: 56, minZ: -76, maxZ: 62.5 };
   const START = { x: -5, z: 51.5, yaw: -0.18, pitch: 0.065 };
 
@@ -32,7 +32,10 @@
       }
     }
     for (const c of dynamicColliders.values()) {
-      if (!c.active) continue;
+      if (!c.active) {
+        if (c.touches?.(x,z,radius)) return true;
+        continue;
+      }
       if (x > c.x - c.hw - radius && x < c.x + c.hw + radius && z > c.z - c.hd - radius && z < c.z + c.hd + radius) {
         return true;
       }
@@ -42,15 +45,19 @@
 
   const tour = {
     active: false,
+    paused: false,
     index: -1,
     timer: 0,
-    dwell: 8000,
+    dwell: 14000,
+    deadline: 0,
+    remaining: 0,
     token: 0,
   };
 
   function emitTour() {
     const detail = {
       active: tour.active,
+      paused: tour.paused,
       index: tour.index,
       total: R.tourOrder.length,
       id: tour.active ? R.tourOrder[tour.index] : null,
@@ -62,41 +69,25 @@
     return document.getElementById('camera-rig');
   }
 
-  function getCamera() {
-    return document.getElementById('camera');
-  }
-
   function applyView(view, instant) {
     const rig = getRig();
-    const cam = getCamera();
     if (!rig) return;
     const pos = rig.object3D.position;
-    pos.x = view.x;
-    pos.z = view.z;
-    pos.y = 0;
-    if (cam) {
-      const lc = cam.components['look-controls'];
-      if (lc && lc.yawObject && lc.pitchObject) {
-        lc.yawObject.rotation.y = view.yaw || 0;
-        lc.pitchObject.rotation.x = view.pitch || 0;
-      } else {
-        cam.object3D.rotation.set(view.pitch || 0, view.yaw || 0, 0);
-      }
-      cam.object3D.position.y = EYE_HEIGHT;
-    }
+    pos.set(view.x,R.player.groundAt(view.x,view.z),view.z);
+    rig.components['resort-walk'].reset(view);
     rig.emit('resort-teleported', { x: view.x, z: view.z, instant: !!instant }, false);
   }
 
   function getView() {
     const rig = getRig();
-    const cam = getCamera();
-    const yawObj = cam && cam.components['look-controls'] && cam.components['look-controls'].yawObject;
-    const pitchObj = cam && cam.components['look-controls'] && cam.components['look-controls'].pitchObject;
+    const camera = rig?.components['resort-walk']?.camera;
     return {
       x: rig ? rig.object3D.position.x : 0,
       z: rig ? rig.object3D.position.z : 0,
-      yaw: yawObj ? yawObj.rotation.y : 0,
-      pitch: pitchObj ? pitchObj.rotation.x : 0,
+      y: rig ? rig.object3D.position.y : 0,
+      yaw: camera?.yaw || 0,
+      pitch: camera?.pitch || 0,
+      firstPerson: !!camera?.first,
     };
   }
 
@@ -106,12 +97,12 @@
     if (!facility) return false;
     if (options.source !== 'guided') tourStop();
     const apply = () => {
-      applyView(facility.view, false);
+      applyView(facility.entrances?.[options.entrance] || facility.view, false);
       if (R.ui) {
         if (R.ui.setActiveFacility) R.ui.setActiveFacility(id);
-        if (R.ui.toast) R.ui.toast('Arrived at ' + facility.shortName);
+        if (R.ui.toast && options.source !== 'guided') R.ui.toast('Arrived at ' + facility.shortName);
       }
-      if (options.openInfo) R.ui.openInfo(id);
+      if (options.openInfo) R.ui.openInfo(id, {guided: options.source === 'guided'});
       else R.ui.closeInfo();
     };
     if (R.ui && R.ui.fadeThen && !options.instant) R.ui.fadeThen(apply);
@@ -133,32 +124,64 @@
     else apply();
   }
 
+  function scheduleTourStep() {
+    window.clearTimeout(tour.timer);
+    if (!tour.active || tour.paused) return;
+    tour.deadline = performance.now() + tour.remaining;
+    tour.timer = window.setTimeout(() => {
+      if (tour.active && !tour.paused) tourStep();
+    }, tour.remaining);
+  }
+
   function tourStep() {
     if (!tour.active) return;
-    tour.index += 1;
-    if (tour.index >= R.tourOrder.length) {
-      tour.active = false;
-      tour.index = -1;
-      window.clearTimeout(tour.timer);
-      emitTour();
+    const next = tour.index + 1;
+    if (next >= R.tourOrder.length) {
+      tourStop();
       if (R.ui && R.ui.toast) R.ui.toast('Guided tour complete — explore freely');
       return;
     }
-    const id = R.tourOrder[tour.index];
     const token = tour.token;
-    emitTour();
-    teleportTo(id, { openInfo: true, source: 'guided' });
-    tour.timer = window.setTimeout(() => {
-      if (token === tour.token && tour.active) tourStep();
-    }, tour.dwell);
+    // Update the commentary and viewpoint together, while the scene is faded.
+    R.ui.fadeThen(() => {
+      if (token !== tour.token || !tour.active) return;
+      tour.index = next;
+      tour.remaining = tour.dwell;
+      teleportTo(R.tourOrder[next], { openInfo: true, source: 'guided', instant: true });
+      emitTour();
+      scheduleTourStep();
+    });
   }
 
   function startGuidedTour() {
     tour.token += 1;
     tour.active = true;
+    tour.paused = false;
     tour.index = -1;
+    window.clearTimeout(tour.timer);
     if (R.ui && R.ui.closeInfo) R.ui.closeInfo();
-    if (R.ui && R.ui.toast) R.ui.toast('Guided tour started');
+    tourStep();
+  }
+
+  function pauseGuidedTour() {
+    if (!tour.active || tour.paused || tour.index < 0) return;
+    tour.paused = true;
+    tour.token += 1;
+    tour.remaining = Math.max(0, tour.deadline - performance.now());
+    window.clearTimeout(tour.timer);
+    emitTour();
+  }
+
+  function resumeGuidedTour() {
+    if (!tour.active || !tour.paused) return;
+    tour.paused = false;
+    emitTour();
+    scheduleTourStep();
+  }
+
+  function nextGuidedStop() {
+    if (!tour.active) return;
+    window.clearTimeout(tour.timer);
     tourStep();
   }
 
@@ -166,8 +189,10 @@
     if (!tour.active) return;
     tour.token += 1;
     tour.active = false;
+    tour.paused = false;
     tour.index = -1;
     window.clearTimeout(tour.timer);
+    R.ui.closeInfo();
     emitTour();
   }
 
@@ -181,6 +206,9 @@
     teleportTo,
     returnToReception,
     startGuidedTour,
+    pauseGuidedTour,
+    resumeGuidedTour,
+    nextGuidedStop,
     stopGuidedTour: function () {
       if (tour.active) {
         tourStop();
@@ -222,7 +250,7 @@
   };
 
   // --------------------------------------------------------------------------
-  // resort-walk — first-person movement applied to the camera rig.
+  // resort-walk — the same collision body carries both camera perspectives.
   // --------------------------------------------------------------------------
   AFRAME.registerComponent('resort-walk', {
     schema: {
@@ -234,10 +262,8 @@
     init: function () {
       this.keys = {};
       this.virtual = { x: 0, y: 0 };
-      const THREE = AFRAME.THREE;
-      this.forward = new THREE.Vector3();
-      this.right = new THREE.Vector3();
-      this.up = new THREE.Vector3(0, 1, 0);
+      this.camera = new R.player.GuestCamera(this.el);
+      this.reset(START);
 
       this.onKeyDown = (e) => {
         const tag = (e.target && e.target.tagName) || '';
@@ -245,6 +271,16 @@
           return;
         }
         if (!this.el.isPlaying || R.ui.blocked()) return;
+        if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.code==='KeyV' || e.code==='KeyE' || e.code==='Space') {
+          if (e.code==='Space' && tag==='BUTTON' && e.target.matches(':focus-visible')) return;
+          e.preventDefault();
+          if (e.repeat) return;
+          if (e.code==='KeyV') this.camera.setFirst(!this.camera.first);
+          if (e.code==='KeyE') R.interactions.useNearby();
+          if (e.code==='Space') this.jump();
+          return;
+        }
         if (e.code.startsWith('Arrow')) e.preventDefault();
         this.keys[e.code] = true;
       };
@@ -253,11 +289,28 @@
       };
       this.onBlur = () => {
         this.keys = {};
+        this.vx=this.vz=0;
+        this.camera.drag=null;
         this.setVirtualInput(0, 0);
       };
       window.addEventListener('keydown', this.onKeyDown);
       window.addEventListener('keyup', this.onKeyUp);
       window.addEventListener('blur', this.onBlur);
+    },
+
+    reset: function (view) {
+      this.vx=this.vy=this.vz=0;
+      this.grounded=true;
+      this.camera.reset(view);
+      this.camera.guest.components?.['guest-motion']?.move(0,0,0,true);
+    },
+
+    jump: function () {
+      const p=this.el.object3D.position;
+      // A short hop never bypasses an XZ barrier. Reject low lintels and ceilings.
+      if (!this.grounded || R.player.headroom(p.x,p.z)<p.y+2.35) return;
+      this.grounded=false;
+      this.vy=3.05;
     },
 
     setVirtualInput: function (x, y) {
@@ -267,42 +320,46 @@
 
     tick: function (time, dtMs) {
       if (!this.data.enabled || R.ui.blocked()) return;
-      const rig = this.el.object3D;
-      const cam = this.el.sceneEl && this.el.sceneEl.camera;
-      if (!cam) return;
-
+      const p=this.el.object3D.position;
+      const cam=this.camera;
       const k = this.keys;
       const moveZ = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0) + this.virtual.y;
       const moveX = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0) + this.virtual.x;
 
-      const dt = Math.min(dtMs || 16, 60) / 1000;
-      if (!moveZ && !moveX) return;
-
-      cam.getWorldDirection(this.forward);
-      this.forward.y = 0;
-      if (this.forward.lengthSq() < 1e-6) return;
-      this.forward.normalize();
-      this.right.crossVectors(this.forward, this.up).normalize();
-
-      const sprint = !!(k.ShiftLeft || k.ShiftRight);
-      const speed = sprint ? this.data.sprintSpeed : this.data.speed;
-      let dx = this.forward.x * moveZ + this.right.x * moveX;
-      let dz = this.forward.z * moveZ + this.right.z * moveX;
-      const len = Math.hypot(dx, dz);
-      if (len < 1e-6) return;
-      dx = (dx / len) * speed * dt;
-      dz = (dz / len) * speed * dt;
-
-      const nav = R.navigation;
-      const px = rig.position.x;
-      const pz = rig.position.z;
-      let nx = px;
-      let nz = pz;
-      if (!nav.collides(px + dx, pz)) nx = px + dx;
-      if (!nav.collides(nx, pz + dz)) nz = pz + dz;
-      rig.position.x = nx;
-      rig.position.z = nz;
-
+      const dt=Math.min(dtMs || 16,80)/1000;
+      const s=Math.sin(cam.yaw), c=Math.cos(cam.yaw);
+      const sprint=k.ShiftLeft || k.ShiftRight || Math.hypot(this.virtual.x,this.virtual.y)>.88;
+      const scale=(sprint?this.data.sprintSpeed:this.data.speed)/Math.max(1,Math.hypot(moveX,moveZ));
+      const ax=(c*moveX-s*moveZ)*scale-this.vx;
+      const az=(-s*moveX-c*moveZ)*scale-this.vz;
+      const approach=Math.min(1,dt*(moveX||moveZ?13:22)/(Math.hypot(ax,az)||1));
+      this.vx+=ax*approach;
+      this.vz+=az*approach;
+      const x=p.x,z=p.z;
+      // Small substeps keep narrow openings and step edges stable on slower devices.
+      const steps=Math.ceil(dt/.02), step=dt/steps;
+      for(let i=0;i<steps;i++) {
+        const nx=p.x+this.vx*step, nz=p.z+this.vz*step;
+        if(this.vx && !collides(nx,p.z) && p.y+1.86<R.player.headroom(nx,p.z)) p.x=nx;
+        else this.vx=0;
+        if(this.vz && !collides(p.x,nz) && p.y+1.86<R.player.headroom(p.x,nz)) p.z=nz;
+        else this.vz=0;
+        const floor=R.player.groundAt(p.x,p.z);
+        this.vy-=10.5*step;
+        p.y+=this.vy*step;
+        this.grounded=p.y<=floor;
+        if(this.grounded) { p.y=floor; this.vy=0; }
+        else if(this.vy>0 && p.y+1.86>=R.player.headroom(p.x,p.z)) this.vy=0;
+      }
+      const distance=Math.hypot(p.x-x,p.z-z);
+      if(distance>1e-5) {
+        const body=cam.guest.object3D;
+        const angle=Math.atan2(x-p.x,z-p.z)-body.rotation.y;
+        body.rotation.y+=Math.atan2(Math.sin(angle),Math.cos(angle))*(1-Math.exp(-18*dt));
+      }
+      cam.guest.components['guest-motion']?.move(dt,distance,distance/dt);
+      cam.update(dt);
+      R.interactions.updateNearby(time,cam);
     },
 
     pause: function () {
@@ -310,6 +367,7 @@
     },
 
     remove: function () {
+      this.camera.events.abort();
       window.removeEventListener('keydown', this.onKeyDown);
       window.removeEventListener('keyup', this.onKeyUp);
       window.removeEventListener('blur', this.onBlur);

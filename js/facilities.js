@@ -17,6 +17,8 @@
       shortName: 'Grand Reception',
       kicker: 'Arrival & Concierge',
       tagline: 'Your first breath of the haven.',
+      commentary:
+        'We begin at the ceremonial heart of the resort: an open-air pavilion framed by timber colonnades and a deep teal roof. Ring the brass service bell for a welcome, or read the resort directory before setting out.',
       summary:
         'A light-filled tropical pavilion where a chilled welcome, a private concierge and the promise of the island beyond begin your stay.',
       description:
@@ -46,6 +48,8 @@
       shortName: 'Pool & Poolside',
       kicker: 'Swimming & Relaxation',
       tagline: 'An oasis at the centre of the resort.',
+      commentary:
+        'The 22-metre pool is the bright centre of the grounds, bordered by teak loungers, ivory parasols and a thatched pool bar. Look for the gradual entry steps and the raised spa with its bubbling jets.',
       summary:
         'A generous 22-metre pool wrapped in deep sun deck, shaded loungers, a thatched pool bar and a bubbling spa.',
       description:
@@ -75,6 +79,8 @@
       shortName: 'Tropical Garden',
       kicker: 'Landscape & Serenity',
       tagline: 'A winding walk through palms and water.',
+      commentary:
+        'The garden is the green thread connecting the resort, shaded by coconut palms and flowering beds. Follow the stone promenade past the tiered fountain to the Pergola lounge for a quiet pause.',
       summary:
         'A landscaped promenade linking the resort: a tiered garden fountain, flowering beds, shaded benches and a timber pergola lounge.',
       description:
@@ -104,6 +110,8 @@
       shortName: 'Restaurant',
       kicker: 'Dining & Bar',
       tagline: 'Island flavours beneath a thatched canopy.',
+      commentary:
+        'The Canopy is our open-air dining room, with a broad thatched roof, dressed teak tables and a show kitchen behind the serving counter. Hanging lanterns make it just as inviting after sunset.',
       summary:
         'An open-air tropical restaurant with a thatched pavilion, candlelit dining tables, a service bar and a show kitchen.',
       description:
@@ -133,6 +141,8 @@
       shortName: 'Luxury Villas',
       kicker: 'Private Stays',
       tagline: 'Your own quiet corner of the haven.',
+      commentary:
+        'Two distinct villas line this secluded walk: the thatched Garden Villa with its shaded veranda, and the two-level Lagoon Villa with an upper balcony. Try either timber-and-glass door to step inside.',
       summary:
         'Two distinct private villas — the thatched Garden Villa and the two-level Lagoon Villa — with verandas, balconies and refined interiors.',
       description:
@@ -151,6 +161,10 @@
         { label: 'Included', value: 'Concierge & breakfast' },
       ],
       view: { x: -38, z: -51.5, yaw: 0, pitch: 0.16 },
+      entrances: {
+        garden: { x: -29.5, z: -55.2, yaw: 0, pitch: 0.12 },
+        lagoon: { x: -46.5, z: -54.2, yaw: 0, pitch: 0.18 },
+      },
       marker: { x: -38, y: 3.4, z: -57.3 },
       image: 'assets/images/facility-villas.jpg',
     },
@@ -162,6 +176,8 @@
       shortName: 'Conference Centre',
       kicker: 'Meetings & Events',
       tagline: 'Where fresh ideas meet the garden.',
+      commentary:
+        'Designed for focused gatherings, this glass-fronted pavilion opens from a welcome foyer into a hall of 32 seats facing a raised stage and presentation screen. Garden receptions spill onto the forecourt outside.',
       summary:
         'A modern glass-fronted events pavilion with a welcome foyer, tiered conference seating and a wide presentation screen.',
       description:
@@ -191,6 +207,8 @@
       shortName: 'Fitness Centre',
       kicker: 'Training & Wellness',
       tagline: 'Movement in balance with nature.',
+      commentary:
+        'Our final stop pairs a glass-walled gym with a calm wellness garden. Cardio machines, spin bikes and free weights sit beside a welcome desk, with a reflecting basin outside for stretching and rest.',
       summary:
         'A glass-walled tropical gym with treadmills, spin bikes, free weights, a welcome desk and a quiet wellness garden.',
       description:

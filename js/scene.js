@@ -20,19 +20,21 @@
       <a-entity id="hemi" light="type: hemisphere; intensity: 1.4"></a-entity>
       <a-entity id="ambient" light="type: ambient; intensity: 0.2"></a-entity>
       <a-entity id="camera-rig" position="${start.x} 0 ${start.z}" resort-walk>
-        <a-entity id="camera" camera="fov: 70; near: 0.045; far: 600" position="0 1.7 0" look-controls="pointerLockEnabled: false; magicWindowTrackingEnabled: false"></a-entity>
+        <a-entity id="guest" guest-motion data-model="guest" gltf-model="url(assets/models/guest.glb)" shadow="cast: true; receive: true"></a-entity>
+        <a-entity id="camera" camera="fov: 70; near: 0.045; far: 600" position="0 1.64 0"></a-entity>
       </a-entity>
-      <a-entity cursor="rayOrigin: mouse; fuse: false" raycaster="objects: .interactive [geometry]; far: 24; interval: 40"></a-entity>
+      <a-entity cursor="rayOrigin: mouse; fuse: false" raycaster="objects: .interactive [geometry]; far: 31; interval: 40"></a-entity>
       <a-entity id="architecture" resort-architecture></a-entity>
       ${world.markup}
       <a-entity id="environment" day-night-cycle="time: 14; auto: true; cycleSeconds: 600"></a-entity>
     </a-scene>`;
     const scene=template.content.querySelector('a-scene');
+    R.player.indexWorld(world.batches);
     const models=Array.from(scene.querySelectorAll('[data-model]'));
     let count=0;
     const pending=models.map(el=>new Promise((resolve,reject)=>{
       el.addEventListener('model-loaded',()=>{
-        progress(0.6+0.37*++count/models.length,'Placing palms and furniture');
+        progress(0.6+0.37*++count/models.length,'Preparing the guest and grounds');
         resolve();
       },{once:true});
       el.addEventListener('model-error',()=>reject(new Error(`Could not load ${el.dataset.model}.glb`)),{once:true});
