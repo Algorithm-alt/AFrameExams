@@ -155,4 +155,13 @@ documentation/              Academic documentation, asset attributions, screensh
   - input-led turning with momentum and pivot-on-reverse;
   - side-probe obstruction anticipation with a gentle ease-out;
   - palm occluder fading and damped hops.
-- Next verification: manual chase-camera feel in a real browser (desktop and touch), longer hardware frame-time runs, physical touch devices, browser coverage and narrow-space camera edge cases. See `PROJECT_STATUS.md` for actual test scope.
+- **Refinement 3 (build 4.3.0):** height-aware colliders, floors and ceilings (`y0`/`y1`, `collides(x,z,r,y)`, `groundAt`/`headroom` with `y`), the Lagoon Villa staircase and upper floor, gym presets and batched street lamps.
+- **Refinement 4 (build 4.4.0), first person:**
+  - smoothed eye over steps and an optional distance-driven bob;
+  - an eased 0.3 s V switch that preserves position and view direction;
+  - view-relative movement with slower strafe and backpedal, forward-only running and its own acceleration;
+  - a centre reticle for selection during mouse look;
+  - a corner assist shared by both views.
+
+  Milestone 5 starts only after manual verification of first-person and third-person feel.
+- Next verification: manual chase-camera and first-person feel in a real browser (desktop and touch), longer hardware frame-time runs, physical touch devices, browser coverage and narrow-space camera edge cases. See `PROJECT_STATUS.md` for actual test scope.

@@ -2,6 +2,40 @@
 
 Milestone 4 implemented and checked locally on 24 December 2026 using XAMPP Apache and headless Chrome. The intended project URL is now `http://localhost/AFrameExams/`; rerun QA after the local web root is mapped to that path. The third-person chase camera was refined later the same day (below). Development continues; no final deployment has started.
 
+## Milestone 4 refinement 4 — first-person polish (25 December 2026, build 4.4.0)
+
+### Review findings (first person before this pass)
+1. **Steps popped the view.** The eye was rigidly 1.64 m above the feet, so every 0.2 m stair tread and step-down jerked the camera.
+2. **The V switch cut.** It cut instantly from a 4 m boom to the eye. The view direction also jumped about 11°, because the chase lens looks 0.2 rad (`TILT`) below its orbit pitch and first person ignored that offset. The body also snapped to the view heading while it was still on screen.
+3. **Locomotion was not first-person specific.** Backpedalling and strafing ran at full forward speed, including sprinting backwards at 4 m/s. Acceleration and braking were shared with third person, with no firmer braking on a reversal.
+4. **No camera bob,** and no comfort option for one.
+5. **Selection with mouse look on.** The 3D cursor ray was parked, so the only way to interact was E.
+6. **Corners stopped the guest dead (both views).** The body is an expanded square, so grazing the edge of a post, pillar or door frame by a few centimetres halted movement.
+
+### Changes (same `GuestCamera` and `resort-walk`; no new controller or camera)
+| Area | Change |
+| --- | --- |
+| Eye | 1.64 m above smoothed feet. Treads and step-downs ease in at 14/s with the lag capped at 0.3 m; jumps follow at 40/s. Yaw and pitch only, never roll (level horizon). Pitch range ±1.35 rad. |
+| Camera bob (optional) | Driven by distance travelled, so it never runs while pushing against a wall. Vertical bob is ±1.1 cm walking and ±2 cm running, once per step; sideways sway is 60% of that, once per stride. No roll or pitch bob. Fades in and out with speed. Toggle: **Tour guide → Comfort**, saved in `localStorage` (`ah-camera-bob`); defaults off when the OS asks for reduced motion. |
+| Movement | View-relative WASD. Forward walk 1.6 m/s, strafe 90% (1.44), backpedal 72% (1.15). Running (4 m/s) is forward or forward-diagonal only. Acceleration 10 m/s², braking and reversing 14 m/s². Third person keeps its own rates (13/22) and turning model. |
+| Perspective switch | Position and heading unchanged. The view direction is preserved by converting pitch across `TILT`. The camera, pitch and FOV ease over 0.3 s (smoothstep) between the chase lens and the eye. The body hides when the camera is within 0.9 m of the head, and reappears once it is clear. While visible it turns at the normal rate instead of snapping. Teleports still cut. The chase focus restarts at the guest when returning to third person. |
+| Selection | With mouse look in first person, a centre reticle appears. The 3D cursor ray follows it, and the hovered label shows under it. A left click selects the target through the normal `interactive-object` path, so range, line-of-sight and facing rules are unchanged. E, the action button and normal (unlocked) clicks are unchanged. |
+| Corner assist (both views) | When travel is mostly along a blocked axis and a sideways offset of 6–18 cm clears the obstacle, the guest eases around the edge at up to 80% of travel speed and keeps moving. Head-on walls, closed doors and gaps narrower than the body still stop the guest. |
+| QA fix | The mobile "touch walking, orbit and release" check asserted zero speed two frames after release, but braking takes ~0.07 s. It now waits for the halt. This was the intermittent failure seen in refinement 3. |
+
+## Milestone 4 refinement 3 — staircase, gym contrast and street lighting (25 December 2026, build 4.3.0)
+
+| Area | Change |
+| --- | --- |
+| Lagoon Villa stairs | The only two-storey building now has 17 interior treads (0.2 m rise, 0.3 m run, 1.8 m wide) on the east wall. They rise south from z −67.5 to a landing at 3.89 m. The slab and ceiling are split around the stairwell. A sloped handrail, balusters, an upstairs glass balustrade and a closed wall under the landing finish it. The ground-floor dining set moved 1.8 m west to clear the stairs. |
+| Upper floor | Walkable wood floor (top 3.89 m) covering the bedroom and landing. The upstairs glass front has a doorway onto the balcony (deck top 3.88 m), which keeps its glass rail. An upstairs light was added. |
+| Levels | `collider-box` has a vertical extent (`y0`, default −1; `y1`, default 3.4), so existing colliders are unchanged. Upstairs colliders use 3–9 m. `collides(x,z,r,y)`, `groundAt(x,z,y)` and `headroom(x,z,y)` evaluate at the guest's height. Floors are reachable only within one 0.45 m step. Walking down holds the guest on each tread instead of hopping. `buildWorld` returns the explicit `walkable` floors and lamp `poles`. |
+| Fitness centre | New presets: mid-grey `gymFloor`, teal `gymLane` training zones, a teal-blue `gymWall` feature wall, brushed-steel `gymFrame`, near-black `gymPad` and teal `gymAccent` consoles. Frames are about 2× the floor's luminance; pads are about 15× darker. Previously, dark frames sat on a dark rubber floor. |
+| Street lighting | 24 lamp posts, 3.6 m tall, run along the entrance road, plaza, side paths, promenade, garden, villa walk and forecourt, conference, fitness, restaurant and pool approaches. Each has a glowing globe and an additive pool of light on the ground. Both fade in through dusk in `day-night-cycle`. All parts are batched, and three extra point lights cover the longest stretches. Posts are solid (0.34 m collider); the camera slides around them like palm trunks. |
+| Cache-busting | Build `?v=4.3.0`. `tools/qa.js` accepts a `QA_URL` override (default `http://localhost/AFrameExams/`). |
+
+QA additions: climb to the landing, enter the bedroom, reach the balcony through the doorway (the rail holds), walk back down; balustrade blocks side entry; per-level collider and floor checks; 24 lamps lit with visible ground glow at night and off by day; posts solid; gym luminance contrast.
+
 ## Milestone 4 refinement 2 — GTA V-inspired third-person polish (24 December 2026, build 4.2.0)
 
 ### Review findings (what still prevented the target)
@@ -139,5 +173,5 @@ A possible secondary factor was stale browser caching: Apache sends no cache hea
 
 - Chase-camera feel is tuned by measurement in headless Chrome; manual tuning in a real browser is still pending. A palm trunk may briefly come between the lens and the guest. In rare cases a wall clamp applied after a trunk slide could place the lens close to a trunk.
 - Navigation samples ground-level surfaces and low steps. Body and camera obstacles are approximate; small decorations, plants and limb contacts are not individually simulated. Very close obstructions can temporarily hide the third-person body. The pool is viewable from the deck; swimming is not simulated.
-- Villa upper balcony and conference stage are architectural rather than walkable areas.
+- The conference stage is architectural rather than a walkable area. The Lagoon Villa's upper floor and balcony are walkable by the staircase (build 4.3.0); the Garden Villa and the other buildings are single storey.
 - Mobile checks used Chrome emulation. Real phones, headsets, other browser engines and sustained frame rates have not been verified.

@@ -1,6 +1,6 @@
 # Algorithm Haven Resort
 
-A hospitality website and A-Frame 1.7.0 walking tour of a fictional tropical resort with seven facilities: Grand Reception, Pool & Poolside, Tropical Garden, The Canopy Restaurant, Luxury Villas, Conference & Events Centre, and Fitness & Wellness Centre. Milestone 4 adds an animated guest and two camera perspectives. The project is still in development.
+A hospitality website and A-Frame 1.7.0 walking tour of a fictional tropical resort with seven facilities: Grand Reception, Pool & Poolside, Tropical Garden, The Canopy Restaurant, Luxury Villas, Conference & Events Centre, and Fitness & Wellness Centre. Milestone 4 adds an animated guest and two camera perspectives. First person has view-relative movement, smoothed steps, an optional camera bob (Tour guide → Comfort), an eased V switch and a centre reticle for selecting objects during mouse look. Guests can climb the Lagoon Villa staircase to its upper floor and balcony, and street lamps light the paths at night. The project is still in development.
 
 ## Start the application
 

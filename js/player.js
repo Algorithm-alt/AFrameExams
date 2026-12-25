@@ -8,7 +8,10 @@
   const unit=new T.Box3(new T.Vector3(-.5,-.5,-.5),new T.Vector3(.5,.5,.5));
   const round=new T.Box3(new T.Vector3(-1,-.5,-1),new T.Vector3(1,.5,1));
   const surfaces=new Set(['plaza','paving','path','asphalt','deck','stone','deckWood',
-    'woodLight','marble','carpet','rubber','rug','fabricTeal']);
+    'woodLight','marble','carpet','rubber','gymFloor','rug','fabricTeal']);
+  // Batch finishes that never obstruct the camera: lawns, lamp posts (indexed as
+  // slim poles instead) and the stair handrail/balusters.
+  const cameraIgnore=new Set(['grass','field','lampPost','rail','railPost']);
   const ray=new T.Ray(), hit=new T.Vector3(), direction=new T.Vector3();
   const empty=[];
   const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
@@ -30,6 +33,23 @@
   const WHISKER=.22;       // side probes (rad) that anticipate corners and pillars
   const SOFT=.45;          // fraction of a side-probe intrusion that is ignored
   const MOUSE_GAIN=.0022, DRAG_GAIN=.0035, TOUCH_GAIN=.006;
+  // First-person tuning. The eye rides 1.64 m above the feet; stair treads and
+  // step-downs ease in (EYE_RATE per second, lag capped at EYE_LAG) instead of
+  // popping, while jumps are followed almost directly.
+  const EYE_RATE={ground:14,air:40}, EYE_LAG=.3;
+  // Optional camera bob, per step: vertical (half peak-to-peak) and a sideways sway
+  // at half that rate. No roll and no pitch bob, to stay comfortable.
+  const BOB={walk:.011,run:.02,sway:.6,step:.76,stepRun:1.3};
+  const SWITCH=.3;         // seconds for the eased V transition between perspectives
+  const LOOK_RANGE={first:[-1.35,1.35],third:[-.85,.5]};
+  const BOB_KEY='ah-camera-bob';
+  function bobSetting() {
+    try {
+      const stored=localStorage.getItem(BOB_KEY);
+      if(stored) return stored==='on';
+    } catch {/* storage unavailable */}
+    return !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  }
 
   // Index once, before resort-architecture releases the instance matrices. Expand
   // cell coverage by the maximum boom length, so one lookup covers the entire ray.
@@ -45,10 +65,19 @@
       }
     }
   }
-  function indexWorld(batches) {
+  // `walkable` lists explicit floors above ground level (stair treads, the Lagoon
+  // Villa's upper floor and balcony). `poles` lists isolated street-lamp posts: like
+  // palm trunks, the lens slides around them instead of popping the boom in and out.
+  function indexWorld(batches,walkable=[],poles=[]) {
     grid.clear(); floors.length=doors.length=palms.length=0;
+    for(const {min,max} of walkable) {
+      floors.push({min:new T.Vector3(min.x,min.y,min.z),max:new T.Vector3(max.x,max.y,max.z),round:false});
+    }
+    for(const {x,z,r,top} of poles) {
+      addBox(new T.Box3(new T.Vector3(x-r,0,z-r),new T.Vector3(x+r,top,z+r)),false,{x,z,r:r+LENS,bottom:0,top});
+    }
     for(const {shape,mat,matrices} of batches.values()) {
-      if(!['box','hip','column'].includes(shape) || mat==='grass' || mat==='field') continue;
+      if(!['box','hip','column'].includes(shape) || cameraIgnore.has(mat)) continue;
       for(const matrix of matrices) {
         const bounds=(shape==='column'?round:unit).clone().applyMatrix4(matrix);
         const {min,max}=bounds;
@@ -65,23 +94,28 @@
       }
     }
   }
-  function groundAt(x,z) {
+  // Highest floor under (x, z) that a guest whose feet are at `y` can stand on: at
+  // most STEP above them (a stair tread), never a floor overhead.
+  const STEP=.45;
+  function groundAt(x,z,y=0) {
     let height=0; // The lawn is level; the pool cut-out is excluded by resort-walk.
     for(let i=0;i<floors.length;i++) {
       const {min,max,round}=floors[i];
-      if(height>=max.y || x<min.x || x>max.x || z<min.z || z>max.z) continue;
+      if(height>=max.y || max.y>y+STEP || x<min.x || x>max.x || z<min.z || z>max.z) continue;
       if(round && ((2*x-min.x-max.x)/(max.x-min.x))**2+((2*z-min.z-max.z)/(max.z-min.z))**2>1) continue;
       height=max.y;
     }
     return height;
   }
   function nearby(x,z) {return grid.get(key(cell(x),cell(z))) || empty;}
-  function headroom(x,z) {
-    const shapes=nearby(x,z);
+  // Lowest ceiling above a guest standing at `y` (anything starting more than 1.5 m
+  // above their feet, and never lower than the original 1.8 m ground threshold).
+  function headroom(x,z,y=0) {
+    const shapes=nearby(x,z), above=Math.max(1.8,y+1.5);
     let ceiling=Infinity;
     for(let i=0;i<shapes.length;i++) {
       const {min,max}=shapes[i].bounds;
-      if(min.y>1.8 && x>min.x-.24 && x<max.x+.24 && z>min.z-.24 && z<max.z+.24) ceiling=Math.min(ceiling,min.y);
+      if(min.y>above && x>min.x-.24 && x<max.x+.24 && z>min.z-.24 && z<max.z+.24) ceiling=Math.min(ceiling,min.y);
     }
     return ceiling;
   }
@@ -256,9 +290,26 @@
       this.target=new T.Vector3();
       this.span=new T.Vector3();
       this.drag=null;
+      // First person: smoothed eye base (world y of the feet the eye rides on), camera bob,
+      // and the eased V transition (start pose in rig space, blend 0..1).
+      this.eyeY=0;
+      this.bob=bobSetting();
+      this.bobPhase=this.bobAmp=0;
+      this.blend=1;
+      this.from=new T.Vector3();
+      this.fromPitch=0;
+      this.fromFov=FOV.third;
+      this.eye=new T.Vector3();
+      this.aimOrigin=new T.Vector3();
+      this.aimDirection=new T.Vector3();
       const scene=rig.sceneEl;
       this.events=new AbortController();
       const signal=this.events.signal;
+      const bobToggle=document.getElementById('camera-bob');
+      if(bobToggle) {
+        bobToggle.checked=this.bob;
+        bobToggle.addEventListener('change',()=>this.setBob(bobToggle.checked),{signal});
+      }
       const listen=(name,fn)=>scene.addEventListener(name,fn,{signal,passive:false});
       listen('pointerdown',e=>{
         if(this.locked || this.drag || e.button!==0 || R.ui.blocked() || e.target!==scene.canvas) return;
@@ -289,9 +340,12 @@
       });
       // While the pointer is locked, mouse motion turns the camera and no click or
       // hover reaches the 3D cursor (its ray would otherwise freeze on one pixel).
+      // In first person the 3D cursor follows the centre reticle instead, and a left
+      // click selects whatever the reticle is on.
       const swallow=e=>{
         if(!this.locked) return;
         if(e.type==='mousemove') this.look(e.movementX||0,e.movementY||0,MOUSE_GAIN);
+        if(e.type==='mousedown' && e.button===0 && this.first) this.pick();
         e.stopPropagation();
       };
       for(const type of ['mousemove','mousedown','mouseup','click','dblclick','pointerdown','pointermove','pointerup','contextmenu']) {
@@ -304,9 +358,8 @@
         document.body.classList.toggle('mouse-look',locked);
         if(locked) {
           this.drag=null;
-          // Park the 3D cursor ray in the sky so no hover state or tooltip lingers.
-          scene.querySelector('[cursor]')?.setAttribute('raycaster',{origin:{x:0,y:9999,z:0},direction:{x:0,y:1,z:0}});
-          R.ui.toast('Mouse look on · Esc releases the cursor');
+          if(this.first) this.aim(); else this.park();
+          R.ui.toast(this.first?'Mouse look on · Click to select · Esc releases the cursor':'Mouse look on · Esc releases the cursor');
         } else this.unlockedAt=performance.now();
       },{signal});
       // Esc only releases the cursor; it must not also leave the tour.
@@ -323,7 +376,37 @@
     look(dx,dy,gain) {
       if(dx || dy) {this.manual=0; this.turn=0;}
       this.yaw-=dx*gain;
-      this.pitch=clamp(this.pitch-dy*gain,this.first?-1.35:-.85,this.first?1.35:.5);
+      const [low,high]=this.first?LOOK_RANGE.first:LOOK_RANGE.third;
+      this.pitch=clamp(this.pitch-dy*gain,low,high);
+    }
+    setBob(on) {
+      this.bob=Boolean(on);
+      try {localStorage.setItem(BOB_KEY,this.bob?'on':'off');} catch {/* storage unavailable */}
+      const toggle=document.getElementById('camera-bob');
+      if(toggle) toggle.checked=this.bob;
+    }
+    cursorEl() {return this.rig.sceneEl.querySelector('[cursor]');}
+    // Park the 3D cursor ray in the sky so no hover state or tooltip lingers.
+    park() {
+      this.cursorEl()?.setAttribute('raycaster',{origin:{x:0,y:9999,z:0},direction:{x:0,y:1,z:0}});
+    }
+    // First-person mouse look: cast the 3D cursor ray through the centre reticle.
+    aim() {
+      const cursor=this.cursorEl(), lens=this.cameraEl.getObject3D('camera');
+      if(!cursor || !lens) return;
+      lens.updateWorldMatrix(true,false);
+      const o=lens.getWorldPosition(this.aimOrigin), d=lens.getWorldDirection(this.aimDirection);
+      cursor.setAttribute('raycaster',{origin:{x:o.x,y:o.y,z:o.z},direction:{x:d.x,y:d.y,z:d.z}});
+    }
+    // Select the object under the reticle. Range, line-of-sight and facing rules are
+    // the usual ones in interactions.js ('resort-interact').
+    pick() {
+      const raycaster=this.cursorEl()?.components.raycaster;
+      if(!raycaster || R.ui.blocked()) return;
+      this.aim();
+      raycaster.checkIntersections?.();
+      const target=raycaster.intersectedEls?.map(el=>el.closest?.('.interactive')).find(Boolean);
+      target?.components['interactive-object']?.onClick();
     }
     hovering() {
       return Boolean(this.rig.sceneEl.querySelector('[cursor]')?.components.cursor?.intersectedEl?.closest?.('.interactive'));
@@ -346,6 +429,7 @@
       this.turn=0;
       this.run=0;
       this.manual=Infinity;
+      this.bobAmp=0;
       this.guest.object3D.rotation.set(0,this.yaw,0);
       this.update(0,true);
     }
@@ -375,10 +459,34 @@
       const level=smooth(this.manual,LEVEL_HOLD,LEVEL_HOLD+1)*smooth(speed,.6,2);
       this.pitch+=(LEVEL_PITCH-this.pitch)*level*(1-Math.exp(-.9*dt));
     }
-    setFirst(first) {
+    // V / the eye button. The guest's position and heading never change. The view
+    // direction is kept too: the chase lens looks TILT below its orbit pitch, so the
+    // pitch is converted. The camera then eases from its current pose to the new one
+    // over SWITCH seconds (`instant` cuts, e.g. for preview captures).
+    setFirst(first,instant=false) {
+      const feet=this.rig.object3D.position;
+      if(first!==this.first) {
+        const lens=this.cameraEl.getObject3D('camera');
+        this.from.copy(this.camera.position);
+        this.fromPitch=this.camera.rotation.x;
+        this.fromFov=lens?lens.fov:(first?FOV.third:FOV.first);
+        const [low,high]=first?LOOK_RANGE.first:LOOK_RANGE.third;
+        this.pitch=clamp(this.pitch+(first?-TILT:TILT),low,high);
+        this.blend=instant?1:0;
+      }
       this.first=first;
-      if(!first) this.pitch=clamp(this.pitch,-.85,.5);
-      this.update(0,true);
+      this.turn=0;
+      this.eyeY=feet.y;
+      this.bobAmp=0;
+      if(!first) {
+        // The chase focus restarts at the guest (it is not updated in first person).
+        this.focus.set(feet.x,0,feet.z);
+        this.focusY=feet.y;
+        this.slip.set(0,0,0);
+      }
+      document.body.classList.toggle('first-view',first);
+      if(this.locked) {if(first) this.aim(); else this.park();}
+      this.update(0,instant);
       const button=document.getElementById('perspective');
       button.setAttribute('aria-pressed',String(first));
       button.querySelector('span').textContent=first?'First person':'Third person';
@@ -396,7 +504,9 @@
         if(Math.tan(deg(fov)/2)*lens.aspect<wide) fov=Math.min(FOV.max,T.MathUtils.radToDeg(2*Math.atan(wide/lens.aspect)));
         fov+=FOV.sprint*this.run;
       }
-      const next=snap?fov:lens.fov+(fov-lens.fov)*(1-Math.exp(-6*dt));
+      // During a perspective switch the field of view follows the same eased blend.
+      const next=snap?fov:this.blend<1?this.fromFov+(fov-this.fromFov)*smooth(this.blend,0,1):
+        lens.fov+(fov-lens.fov)*(1-Math.exp(-6*dt));
       if(Math.abs(next-lens.fov)>1e-4) {lens.fov=next; lens.updateProjectionMatrix();}
     }
     // `#camera` stays a child of `#camera-rig`; its local position is derived each
@@ -406,13 +516,16 @@
       const feet=this.rig.object3D.position;
       const camera=this.camera;
       this.run=snap?smooth(speed,1.9,3.6):this.run+(smooth(speed,1.9,3.6)-this.run)*(1-Math.exp(-3*dt));
-      this.fov(dt,snap);
+      const blending=this.blend<1;
+      if(snap) this.blend=1;
+      else if(blending) this.blend=Math.min(1,this.blend+dt/SWITCH);
+      // The frame that completes a perspective switch lands exactly on the new lens.
+      this.fov(dt,snap || (blending && this.blend>=1));
       if(this.first) {
         this.turn=0;
-        camera.rotation.set(this.pitch,this.yaw,0,'YXZ');
-        camera.position.set(0,R.navigation.EYE_HEIGHT,0);
-        this.guest.object3D.visible=false;
+        this.view(dt,snap,speed);
         fadeOccluders(feet,feet,dt,snap,false);
+        this.settle(false);
         return;
       }
       if(!snap) this.follow(dt,speed,vx,vz);
@@ -421,7 +534,7 @@
       this.distance+=(this.zoom+ZOOM.sprint*this.run-this.distance)*(snap?1:1-Math.exp(-9*dt));
       // Vertical: follow floors and steps smoothly; follow only a third of a hop so
       // jumps read on screen instead of bouncing the whole view.
-      const floor=groundAt(feet.x,feet.z);
+      const floor=groundAt(feet.x,feet.z,feet.y);
       const height=feet.y>floor+.002 ? floor+(feet.y-floor)*.3 : feet.y;
       this.focusY=snap?height:this.focusY+(height-this.focusY)*(1-Math.exp(-10*dt));
       // Subtle, bounded horizontal follow so starts and stops read as a camera
@@ -485,9 +598,43 @@
       // Hide the body only when the lens is inside it; hysteresis prevents flicker.
       if(snap) this.shown=reach>.95;
       else if(this.shown ? reach<.85 : reach>1.05) this.shown=!this.shown;
-      this.guest.object3D.visible=this.shown;
       fadeOccluders(lens,feet,dt,snap,true);
       camera.position.copy(lens).sub(feet);
+      this.settle(this.shown);
+    }
+    // First-person eye: fixed eye height above the smoothed feet, view-relative
+    // bob, and a level horizon (yaw and pitch only, never roll).
+    view(dt,snap,speed) {
+      const feet=this.rig.object3D.position, camera=this.camera;
+      const walk=this.rig.components['resort-walk'];
+      const grounded=walk?walk.grounded:true;
+      if(snap) this.eyeY=feet.y;
+      else {
+        const lag=(this.eyeY-feet.y)*Math.exp(-(grounded?EYE_RATE.ground:EYE_RATE.air)*dt);
+        this.eyeY=feet.y+clamp(lag,-EYE_LAG,EYE_LAG);
+      }
+      // Bob amplitude fades in with walking pace and grows toward a run; the phase
+      // advances with distance travelled, so it never runs while blocked by a wall.
+      const wanted=this.bob && grounded ? smooth(speed,.25,1.4)*(BOB.walk+(BOB.run-BOB.walk)*this.run) : 0;
+      this.bobAmp=snap?wanted:this.bobAmp+(wanted-this.bobAmp)*(1-Math.exp(-6*dt));
+      this.bobPhase=(this.bobPhase+speed*dt/(BOB.step+(BOB.stepRun-BOB.step)*this.run)*Math.PI)%(Math.PI*2);
+      const rise=this.bobAmp*Math.cos(2*this.bobPhase), sway=this.bobAmp*BOB.sway*Math.sin(this.bobPhase);
+      camera.rotation.set(this.pitch,this.yaw,0,'YXZ');
+      camera.position.set(sway*Math.cos(this.yaw),this.eyeY-feet.y+R.navigation.EYE_HEIGHT+rise,-sway*Math.sin(this.yaw));
+    }
+    // Apply the eased perspective switch on top of the pose just computed (rig space),
+    // and show the body only when the camera is clear of the guest's head.
+    settle(shown) {
+      const camera=this.camera;
+      if(this.blend<1) {
+        const t=smooth(this.blend,0,1);
+        camera.position.lerpVectors(this.from,camera.position,t);
+        camera.rotation.x=this.fromPitch+(camera.rotation.x-this.fromPitch)*t;
+        const head=this.eye.set(0,R.navigation.EYE_HEIGHT,0);
+        shown=camera.position.distanceTo(head)>.9 && (this.first || shown);
+      }
+      this.guest.object3D.visible=shown;
+      if(this.first && this.locked) this.aim();
     }
   }
   R.player={GuestCamera,indexWorld,groundAt,headroom,clearance};

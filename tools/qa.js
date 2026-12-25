@@ -3,7 +3,7 @@ const puppeteer = require('puppeteer-core');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const capture = process.argv.includes('--capture');
-const url = 'http://localhost/AFrameExams/';
+const url = process.env.QA_URL || 'http://localhost/AFrameExams/';
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
 
 async function run(browser) {
@@ -201,6 +201,8 @@ async function run(browser) {
     const ndc=y=>{const v=new THREE.Vector3(p.x,p.y+y,p.z).applyMatrix4(inverse).applyMatrix4(lens.projectionMatrix);return [+v.x.toFixed(3),+v.y.toFixed(3)];};
     return {feet:ndc(0),hip:ndc(.95),head:ndc(1.8),fov:+lens.fov.toFixed(2),aspect:+lens.aspect.toFixed(2)};
   });
+  // V eases between perspectives over 0.3 s; wait for it before checking the final pose.
+  const switched=()=>page.waitForFunction(()=>document.querySelector('#camera-rig').components['resort-walk'].camera.blend>=1,{timeout:5000});
   const framed=await framing();
   console.log('Framing:',framed);
   assert(Math.abs(framed.hip[0])<.15 && framed.hip[0]<0,'Guest horizontally central with a subtle right-shoulder lens');
@@ -250,7 +252,7 @@ async function run(browser) {
   assert(walking.animation==='Walk' && walking.speed>0 && walking.speed<2 && walking.weight>.5);
   assert(walking.camera[2]<idle.camera[2]);
   await snapshot('walking');
-  await page.keyboard.press('v'); await frame();
+  await page.keyboard.press('v'); await switched(); await frame();
   assert.equal(await page.evaluate(()=>document.querySelector('a-scene').camera.fov),70,'First-person field of view');
   const movingFirst=await controller();
   // Speeds are recomputed from sin/cos each tick; allow one-ulp float noise.
@@ -299,11 +301,11 @@ async function run(browser) {
   await page.keyboard.up('w'); await frame();
   const stopped=await controller();
   assert(stopped.z>=16.705 && stopped.animation==='Idle' && stopped.speed===0,'Wall collision and idle');
-  await page.keyboard.press('v'); await frame();
+  await page.keyboard.press('v'); await switched(); await frame();
   const first=await controller();
   assert(first.firstPerson && !first.visible && Math.abs(first.camera[1]-first.y-1.64)<.001);
   assert.deepEqual([first.x,first.y,first.z],[stopped.x,stopped.y,stopped.z]);
-  await page.keyboard.press('v'); await frame();
+  await page.keyboard.press('v'); await switched(); await frame();
   const third=await controller();
   assert(!third.firstPerson && third.visible);
   assert.deepEqual([third.x,third.y,third.z],[first.x,first.y,first.z]);
@@ -533,7 +535,7 @@ async function run(browser) {
   await page.waitForSelector('#info-panel:not([hidden])',{timeout:4500});
   assert.equal(await page.$eval('#info-title',el=>el.textContent),'Pool & Poolside');
   await click('#info-panel .dismiss');
-  await page.keyboard.press('v'); await frame();
+  await page.keyboard.press('v'); await switched(); await frame();
   await snapshot('first-person');
   await click('[data-place="pool"]');
   await page.waitForSelector('#info-panel:not([hidden])',{timeout:4500});
@@ -550,9 +552,35 @@ async function run(browser) {
   await frame();
   assert.equal(await page.evaluate(()=>Resort.animations.getCycle().getPhaseLabel()),'Night');
   await snapshot('night');
+  // Street lighting: lamp heads glow and pools of light appear on the paths at night.
+  const streets=()=>page.evaluate(()=>{
+    const meshes=[];
+    document.querySelector('#architecture').getObject3D('scenery').traverse(n=>{if(n.isInstancedMesh) meshes.push(n);});
+    const find=name=>meshes.find(m=>m.material.name===name);
+    const pool=find('ah_lightPool'), lamp=find('ah_streetLamp');
+    return {lamps:lamp.count,pools:pool.count,visible:pool.material.visible,opacity:pool.material.opacity,glow:lamp.material.emissiveIntensity};
+  });
+  const nightStreets=await streets();
+  console.log('Street lights at night:',nightStreets);
+  assert(nightStreets.lamps>=20 && nightStreets.pools===nightStreets.lamps,'Street lamps along the paths');
+  assert(nightStreets.visible && nightStreets.opacity>.5 && nightStreets.glow>2,'Street lamps lit at night');
+  const poles=await page.evaluate(()=>[[-15.5,-20],[4.9,58.9],[35.6,-9.5]].every(([x,z])=>Resort.navigation.collides(x,z,.1)));
+  assert(poles,'Lamp posts are solid');
   await click('[data-time-preset="golden"]'); await click('#btn-auto-cycle');
   assert(await page.evaluate(()=>Resort.animations.getCycle().autoTime));
   await click('[data-time-preset="day"]'); await click('#clock');
+  await frame();
+  const dayStreets=await streets();
+  assert(!dayStreets.visible && dayStreets.glow<.5,'Street lamps off in daylight');
+  // Fitness centre contrast: light floor, bright frames and dark pads are clearly distinct.
+  const gym=await page.evaluate(()=>{
+    const lum=name=>{const c=Resort.materials.get(name).color; return .2126*c.r+.7152*c.g+.0722*c.b;};
+    return {floor:lum('gymFloor'),frame:lum('gymFrame'),pad:lum('gymPad'),wall:lum('gymWall'),oldFloor:lum('rubber')};
+  });
+  console.log('Fitness contrast (linear luminance):',gym);
+  assert(gym.floor>gym.pad*5 && gym.frame>gym.floor*1.3 && gym.wall>gym.pad*3,'Gym equipment contrasts with the floor and wall');
+  await page.evaluate(()=>Resort.navigation.applyView({x:-35,z:-35.2,yaw:0,pitch:-.25}));
+  await frame(); await snapshot('gym-equipment');
   await page.evaluate(()=>Resort.navigation.applyView({x:-11.65,z:20}));
   await frame(); await snapshot('inside');
   assert(await page.evaluate(()=>Resort.navigation.collides(-11.65,16.2)));
@@ -617,6 +645,235 @@ async function run(browser) {
   assert(Math.abs((await view()).y-.31)<.001,'Villa floor');
   await snapshot('villa-inside');
   console.log('Planted clip keys, switching in motion and walking through Garden Villa door OK');
+  // Lagoon Villa staircase: climb to the upper floor, cross the landing into the
+  // bedroom, step out onto the balcony and walk back down. Keys are held for
+  // simulated time with the camera heading pinned, so the route is deterministic.
+  const route=(yaw,ms)=>page.evaluate((yaw,ms)=>new Promise(resolve=>{
+    const rig=document.getElementById('camera-rig'), w=rig.components['resort-walk'];
+    let sim=0, last=rig.sceneEl.time, low=Infinity;
+    w.keys.KeyW=true;
+    (function step(){
+      sim+=Math.min(80,rig.sceneEl.time-last); last=rig.sceneEl.time;
+      w.camera.yaw=yaw; w.camera.manual=0;
+      low=Math.min(low,rig.object3D.position.y);
+      if(sim<ms) requestAnimationFrame(step);
+      else {w.keys.KeyW=false; const p=rig.object3D.position; resolve({x:p.x,y:p.y,z:p.z,low});}
+    })();
+  }),yaw,ms);
+  await page.evaluate(()=>Resort.navigation.applyView({x:-41.65,z:-68.6,yaw:Math.PI}));
+  await frame();
+  const climbed=await route(Math.PI,4500);
+  assert(Math.abs(climbed.y-3.89)<.001 && climbed.z>-62.4,`Stairs lead to the upper landing: ${JSON.stringify(climbed)}`);
+  const landing=await route(Math.PI/2,1500);
+  assert(landing.x<-43.2 && Math.abs(landing.y-3.89)<.001,'Landing opens into the upstairs bedroom');
+  await page.evaluate(()=>{const p=document.querySelector('#camera-rig').object3D.position; p.x=-45.1; p.z=-63;});
+  const balcony=await route(Math.PI,2500);
+  assert(balcony.z>-60.2 && Math.abs(balcony.y-3.88)<.001 && balcony.z<-57.8,'Balcony reachable through the doorway, rail holds');
+  await snapshot('lagoon-balcony');
+  await page.evaluate(()=>{const p=document.querySelector('#camera-rig').object3D.position; p.x=-41.65; p.z=-61.7;});
+  const descended=await route(0,4500);
+  assert(Math.abs(descended.y-.31)<.001 && descended.z<-67.5,'Walk back down to the ground floor');
+  // Ground floor under the upper level: the guest stays on the ground, and the
+  // balustrade stops a side entry onto the stairs.
+  await page.evaluate(()=>Resort.navigation.applyView({x:-43.4,z:-64.5,yaw:-Math.PI/2}));
+  const side=await route(-Math.PI/2,1500);
+  assert(side.x<-43.0 && Math.abs(side.y-.31)<.001,'Stair balustrade blocks a side entry');
+  const levels=await page.evaluate(()=>({
+    upstairsIgnoresGround:!Resort.navigation.collides(-43.0,-70.2,undefined,3.89),
+    groundCounter:Resort.navigation.collides(-43.0,-70.2,undefined,.31),
+    groundIgnoresBed:!Resort.navigation.collides(-46.5,-68.6,undefined,.31),
+    upstairsBed:Resort.navigation.collides(-46.5,-68.6,undefined,3.89),
+    floorBelow:Resort.player.groundAt(-46.5,-66,.31), floorAbove:Resort.player.groundAt(-46.5,-66,3.89),
+  }));
+  console.log('Lagoon Villa levels:',levels);
+  assert(levels.upstairsIgnoresGround && levels.groundCounter && levels.groundIgnoresBed && levels.upstairsBed,'Colliders apply per level');
+  assert(Math.abs(levels.floorBelow-.31)<.02 && levels.floorAbove===3.89,'Floors resolve per level');
+  console.log('Lagoon Villa staircase, upper floor, balcony and level-aware collisions OK');
+
+  // ---- First person: eye, switching, movement, look, bob, collisions, stairs and selection ----
+  // Keys are held for simulated time and every rendered frame is sampled in the page.
+  // `turn` (rad per simulated ms) applies mouse-style look while moving.
+  const fp=(keys,ms,turn=0)=>page.evaluate((keys,ms,turn)=>new Promise(resolve=>{
+    const rig=document.getElementById('camera-rig'), w=rig.components['resort-walk'], cam=w.camera;
+    const lens=rig.sceneEl.camera, at=new THREE.Vector3(), dir=new THREE.Vector3(), out=[];
+    for(const k of keys) w.keys[k]=true;
+    let sim=0, last=rig.sceneEl.time;
+    (function sample(){
+      const dt=Math.min(80,rig.sceneEl.time-last); sim+=dt; last=rig.sceneEl.time;
+      if(turn) cam.look(turn*dt,0,1);
+      lens.updateWorldMatrix(true,false);
+      lens.getWorldPosition(at); lens.getWorldDirection(dir);
+      const p=rig.object3D.position;
+      out.push({t:sim,x:p.x,y:p.y,z:p.z,cx:at.x,cy:at.y,cz:at.z,d:dir.toArray(),speed:Math.hypot(w.vx,w.vz),vx:w.vx,vz:w.vz,
+        yaw:cam.yaw,eye:cam.camera.position.y,roll:cam.camera.rotation.z,visible:cam.guest.object3D.visible,blend:cam.blend,fov:lens.fov,first:cam.first});
+      if(sim<ms) requestAnimationFrame(sample); else {for(const k of keys) w.keys[k]=false; resolve(out);}
+    })();
+  }),keys,ms,turn);
+  const still=()=>page.waitForFunction(()=>{
+    const w=document.querySelector('#camera-rig').components['resort-walk'];
+    return !w.vx && !w.vz && w.camera.blend>=1;
+  },{timeout:5000});
+  const place=async(x,z,yaw,pitch=0)=>{await page.evaluate((x,z,yaw,pitch)=>Resort.navigation.applyView({x,z,yaw,pitch}),x,z,yaw,pitch); await frame();};
+  const range=(s,key)=>Math.max(...s.map(p=>p[key]))-Math.min(...s.map(p=>p[key]));
+  const r3=v=>+v.toFixed(3);
+  // Switching while stationary: same position and view direction, eased (not cut),
+  // the body hidden at the end, eye at 1.64 m and the 70 degree first-person lens.
+  await place(-5,48,0,.065);
+  const beforeSwitch=await fp([],50);
+  await page.keyboard.press('v');
+  const toFirst=await fp([],600);
+  const lastFirst=toFirst.at(-1), startDir=beforeSwitch.at(-1).d;
+  const hops=toFirst.slice(1).map((p,i)=>Math.hypot(p.cx-toFirst[i].cx,p.cy-toFirst[i].cy,p.cz-toFirst[i].cz));
+  const boom=Math.hypot(beforeSwitch.at(-1).cx-lastFirst.cx,beforeSwitch.at(-1).cy-lastFirst.cy,beforeSwitch.at(-1).cz-lastFirst.cz);
+  const switchFirst={boom:r3(boom),maxHop:r3(Math.max(...hops)),eased:toFirst.filter(p=>p.blend>0&&p.blend<1).length,
+    direction:r3(startDir.reduce((a,v,i)=>a+v*lastFirst.d[i],0)),eye:r3(lastFirst.cy-lastFirst.y),fov:r3(lastFirst.fov),visible:lastFirst.visible,
+    moved:r3(Math.hypot(lastFirst.x+5,lastFirst.z-48))};
+  console.log('Switch to first person (stationary):',switchFirst);
+  assert(lastFirst.first && !lastFirst.visible && Math.abs(switchFirst.eye-1.64)<.001 && Math.abs(lastFirst.fov-70)<.01,'First-person eye, lens and hidden body');
+  assert(switchFirst.direction>.9999 && switchFirst.moved===0,'Switching keeps the guest position and view direction');
+  assert(switchFirst.eased>=2 && switchFirst.maxHop<boom*.75,'Perspective switch eases instead of cutting');
+  // Movement relative to the view: forward, back, left, right, run, and run backwards
+  // (refused: backpedalling stays at its walking pace). yaw 0 looks along -z.
+  const moves={};
+  for(const [label,keys,dir,speed] of [
+    ['W',['KeyW'],[0,-1],1.6],['S',['KeyS'],[0,1],1.152],['A',['KeyA'],[-1,0],1.44],['D',['KeyD'],[1,0],1.44],
+    ['Shift+W',['KeyW','ShiftLeft'],[0,-1],4],['Shift+S',['KeyS','ShiftLeft'],[0,1],1.152],
+  ]) {
+    await place(-5,48,0); await still();
+    const s=await fp(keys,1300);
+    const a=s[0], b=s.at(-1), travel=Math.hypot(b.x-a.x,b.z-a.z);
+    const half=s.slice(Math.floor(s.length/2));
+    moves[label]={speed:r3(b.speed),along:r3(((b.x-a.x)*dir[0]+(b.z-a.z)*dir[1])/travel),
+      rampMs:Math.round(s.find(p=>p.speed>=.9*speed)?.t??Infinity),bob:r3(range(half,'eye')),roll:Math.max(...s.map(p=>Math.abs(p.roll)))};
+    assert(Math.abs(b.speed-speed)<.01 && moves[label].along>.999,`First-person ${label} moves relative to the view: ${JSON.stringify(moves[label])}`);
+    assert(moves[label].rampMs>60 && moves[label].rampMs<700,`First-person ${label} accelerates smoothly`);
+    assert(moves[label].roll===0,`First-person ${label} keeps the horizon level`);
+  }
+  console.log('First-person movement:',moves);
+  assert(moves.W.bob>.008 && moves.W.bob<.035 && moves['Shift+W'].bob>moves.W.bob && moves['Shift+W'].bob<.06,'Subtle walking and running camera bob');
+  // Deceleration: a short, smooth stop, then the eye settles exactly at eye height.
+  await place(-5,48,0); await still();
+  await fp(['KeyW'],900);
+  const braking=await fp([],700);
+  const stopMs=braking.find(p=>p.speed===0)?.t??Infinity;
+  const stopDistance=Math.hypot(braking.at(-1).x-braking[0].x,braking.at(-1).z-braking[0].z);
+  console.log('First-person stop:',{stopMs:Math.round(stopMs),distance:r3(stopDistance)});
+  assert(stopMs<400 && stopDistance<.2,'First-person deceleration is short and smooth');
+  // Looking around while moving: travel follows the view as it turns (90 degrees in 1 s).
+  await place(-5,48,0); await still();
+  const turning=await fp(['KeyW'],1400,-Math.PI/2/1000);
+  const lastTurn=turning.at(-1);
+  const heading=(-lastTurn.vx*Math.sin(lastTurn.yaw)-lastTurn.vz*Math.cos(lastTurn.yaw))/lastTurn.speed;
+  console.log('Look while moving:',{yaw:r3(lastTurn.yaw),heading:r3(heading),speed:r3(lastTurn.speed),roll:Math.max(...turning.map(p=>Math.abs(p.roll)))});
+  assert(heading>.98 && lastTurn.speed>1.5 && turning.every(p=>p.roll===0),'Movement follows the view while looking around');
+  // Camera bob is optional: switched off, the eye stays exactly level while walking.
+  await page.evaluate(()=>document.querySelector('#camera-rig').components['resort-walk'].camera.setBob(false));
+  await place(-5,48,0); await still();
+  const steady=await fp(['KeyW'],1000);
+  await page.evaluate(()=>document.querySelector('#camera-rig').components['resort-walk'].camera.setBob(true));
+  assert(range(steady,'eye')<1e-9 && await page.$eval('#camera-bob',el=>el.checked),'Camera bob can be switched off and on');
+  // Collisions: reception wall, palm trunk and lamp post stop the guest; grazing a
+  // post's edge eases around it instead of stopping dead.
+  await place(-7,17,0); await still();
+  const fpWall=(await fp(['KeyW'],1500)).at(-1);
+  await place(-5.8,57.2,0); await still();
+  const fpPalm=(await fp(['KeyW'],1500)).at(-1);
+  await place(-15.5,-17,0); await still();
+  const fpPost=(await fp(['KeyW'],2200)).at(-1);
+  await place(-15.03,-17,0); await still();
+  const graze=await fp(['KeyW'],3000);
+  const fpGraze=graze.at(-1);
+  const collisions={wall:r3(fpWall.z),palm:r3(fpPalm.z),post:r3(fpPost.z),graze:[r3(fpGraze.x),r3(fpGraze.z)],
+    grazeSpeedMin:r3(Math.min(...graze.filter(p=>p.t>400).map(p=>p.speed)))};
+  console.log('First-person collisions:',collisions);
+  assert(fpWall.z>=16.705 && fpWall.z<16.8 && fpWall.speed===0,'First-person wall collision');
+  assert(fpPalm.z>55.6 && fpPalm.z<56 && fpPalm.speed===0,'First-person palm collision');
+  assert(fpPost.z>-19.5 && fpPost.speed===0,'First-person lamp post collision');
+  assert(fpGraze.z<-20.8 && Math.abs(fpGraze.x+15.03)<.2 && collisions.grazeSpeedMin>1.5,'Corner assist eases past an edge without stopping');
+  // Stairs in first person: the eye eases over each 0.2 m tread instead of popping.
+  await place(-41.65,-68.6,Math.PI); await still();
+  const climb=await fp(['KeyW'],4500);
+  let feetStep=0, eyeStep=0;
+  climb.slice(1).forEach((p,i)=>{feetStep=Math.max(feetStep,Math.abs(p.y-climb[i].y)); eyeStep=Math.max(eyeStep,Math.abs(p.cy-climb[i].cy));});
+  const stairs={top:r3(climb.at(-1).y),feetStep:r3(feetStep),eyeStep:r3(eyeStep),lowestEye:r3(Math.min(...climb.map(p=>p.cy-p.y)))};
+  console.log('First-person stairs:',stairs);
+  assert(Math.abs(stairs.top-3.89)<.001 && eyeStep<feetStep*.85 && stairs.lowestEye>1.3,'First-person stair climb is smooth');
+  await snapshot('first-person-landing');
+  // Narrow opening and turning around: walk out of the Garden Villa's doorway, turn
+  // back with the mouse and walk in again.
+  await place(-29.5,-62.5,Math.PI); await still();
+  const outDoor=(await fp(['KeyW'],3000)).at(-1);
+  const around=(await fp([],500,Math.PI/500)).at(-1);
+  const inDoor=(await fp(['KeyW'],3000)).at(-1);
+  console.log('First-person doorway:',{out:r3(outDoor.z),turned:r3(around.yaw),back:r3(inDoor.z)});
+  assert(outDoor.z>-58.5 && inDoor.z<-60.7 && Math.abs(inDoor.y-.31)<.001,'First-person walk through the villa doorway and back');
+  // Switching while moving keeps momentum both ways; the body reappears in third person.
+  await place(-5,48,0); await still();
+  await fp(['KeyW'],600);
+  // W stays held across each switch (fp releases it after sampling).
+  const holdW=()=>page.evaluate(()=>{document.querySelector('#camera-rig').components['resort-walk'].keys.KeyW=true;});
+  await holdW(); await page.keyboard.press('v');
+  const toThird=await fp(['KeyW'],700);
+  await holdW(); await page.keyboard.press('v');
+  const backFirst=await fp(['KeyW'],700);
+  const movingSwitch={thirdSpeedMin:r3(Math.min(...toThird.map(p=>p.speed))),thirdVisible:toThird.at(-1).visible,thirdFirst:toThird.at(-1).first,
+    firstSpeedMin:r3(Math.min(...backFirst.map(p=>p.speed))),firstVisible:backFirst.at(-1).visible};
+  console.log('Switching while moving:',movingSwitch);
+  assert(!movingSwitch.thirdFirst && movingSwitch.thirdVisible && movingSwitch.thirdSpeedMin>1.5,'Moving switch to third person');
+  assert(backFirst.at(-1).first && !movingSwitch.firstVisible && movingSwitch.firstSpeedMin>1.5,'Moving switch to first person');
+  await still();
+  // Interactions in first person. Mouse look shows a centre reticle; a click selects
+  // what it rests on (every facility marker, and the villa door). E still works.
+  const reticle=(selector,offset=[0,0,0],standoff=null)=>page.evaluate(async(selector,offset,standoff)=>{
+    const el=document.querySelector(selector), rig=document.getElementById('camera-rig'), cam=rig.components['resort-walk'].camera;
+    const target=el.object3D.localToWorld(new THREE.Vector3(...offset));
+    if(standoff) Resort.navigation.applyView({x:standoff[0],z:standoff[1],yaw:0,pitch:0});
+    const p=rig.object3D.position, eye=p.y+Resort.navigation.EYE_HEIGHT, dx=target.x-p.x, dz=target.z-p.z;
+    cam.yaw=Math.atan2(-dx,-dz); cam.pitch=Math.atan2(target.y-eye,Math.hypot(dx,dz));
+    const canvas=rig.sceneEl.canvas; let element=null;
+    const exit=document.exitPointerLock;
+    Object.defineProperty(document,'pointerLockElement',{configurable:true,get:()=>element});
+    document.exitPointerLock=()=>{element=null; document.dispatchEvent(new Event('pointerlockchange'));};
+    element=canvas; document.dispatchEvent(new Event('pointerlockchange'));
+    await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+    const shown=getComputedStyle(document.getElementById('reticle')).display==='block';
+    canvas.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,button:0}));
+    canvas.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,button:0}));
+    document.exitPointerLock(); delete document.pointerLockElement; document.exitPointerLock=exit;
+    return {shown,hidden:getComputedStyle(document.getElementById('reticle')).display==='none'};
+  },selector,offset,standoff);
+  for (const [id,title] of [['reception','Grand Reception'],['pool','Pool & Poolside'],['garden','Tropical Garden'],
+    ['dining','Restaurant'],['villas','Luxury Villas'],['conference','Conference Centre'],['fitness','Fitness Centre']]) {
+    const v=await page.evaluate(id=>Resort.getFacility(id).view,id);
+    const state=await reticle(`[data-marker="${id}"]`,[0,0,0],[v.x,v.z]);
+    assert(state.shown && state.hidden,`Reticle shown only during first-person mouse look (${id})`);
+    await page.waitForFunction(t=>document.querySelector('#info-title')?.textContent===t && !document.querySelector('#info-panel').hidden,{timeout:4500},title)
+      .catch(()=>assert.fail(`First-person reticle selects the ${id} marker`));
+    await click('#info-panel .dismiss');
+  }
+  const doorOpen=await page.evaluate(()=>!Resort.navigation.collides(-29.5,-60));
+  await place(-29.5,-57.4,0); await still();
+  await reticle('#garden-villa-door',[0.8,1.25,0]);
+  await page.waitForFunction(open=>Resort.navigation.collides(-29.5,-60)===open,{timeout:4500},doorOpen)
+    .catch(()=>assert.fail('First-person reticle toggles the villa door'));
+  await sleep(1300);
+  await reticle('#garden-villa-door',[0.8,1.25,0]);
+  await page.waitForFunction(open=>Resort.navigation.collides(-29.5,-60)!==open,{timeout:4500},doorOpen);
+  await sleep(1300);
+  await place(19,19,-.6); await page.keyboard.press('e');
+  await page.waitForFunction(()=>document.querySelector('#info-title')?.textContent==='Pool & Poolside' && !document.querySelector('#info-panel').hidden,{timeout:4500});
+  await click('#info-panel .dismiss');
+  // Facility travel keeps the chosen perspective.
+  await click('[data-place="fitness"]');
+  await page.waitForFunction(()=>document.querySelector('#info-title')?.textContent==='Fitness Centre',{timeout:4500});
+  const arrived=await controller();
+  assert(arrived.firstPerson && !arrived.visible && Math.abs(arrived.camera[1]-arrived.y-1.64)<.001,'Facility travel stays in first person');
+  await click('#info-panel .dismiss');
+  await page.evaluate(()=>Resort.navigation.teleportToStart()); await frame();
+  await page.keyboard.press('v'); await switched(); await frame();
+  const backThird=await controller();
+  assert(!backThird.firstPerson && backThird.visible,'Back in third person');
+  console.log('First person: eye, eased switching, view-relative movement, look, bob, collisions, corner assist, stairs, doorway and reticle selection OK');
   console.log('3D picking, panel, door, water, lighting and collisions OK');
   await page.evaluate(()=>{
     Resort.navigation.tour.dwell=1900;
@@ -734,11 +991,27 @@ async function run(browser) {
   await touch('touchMove',[stick,{x:310,y:390,id:2}]);
   await frame(); await frame();
   await touch('touchEnd',[]);
-  await frame(); await frame();
+  // Braking from walking pace takes ~0.07 s; two short frames are not always enough.
+  await page.waitForFunction(()=>{const w=document.querySelector('#camera-rig').components['resort-walk'];return !w.vx && !w.vz;},{timeout:3000});
   const mobileMoved=await controller();
-  assert(mobileMoved.z<mobileStart.z && Math.abs(mobileMoved.yaw-mobileStart.yaw)>.1 && mobileMoved.speed===0,'Touch walking, orbit and release');
-  await page.tap('#perspective'); await frame();
+  assert(mobileMoved.z<mobileStart.z && Math.abs(mobileMoved.yaw-mobileStart.yaw)>.1 && mobileMoved.speed===0,
+    `Touch walking, orbit and release: ${JSON.stringify({mobileStart,mobileMoved})}`);
+  await page.tap('#perspective'); await switched(); await frame();
   assert((await view()).firstPerson);
+  // First person on touch: a swipe looks around, the joystick walks along the view.
+  const touchFirstStart=await controller();
+  await touch('touchStart',[stick]);
+  await touch('touchStart',[stick,{x:230,y:360,id:2}]);
+  await touch('touchMove',[stick,{x:300,y:340,id:2}]);
+  await frame(); await frame(); await frame();
+  await touch('touchEnd',[]);
+  await page.waitForFunction(()=>{const w=document.querySelector('#camera-rig').components['resort-walk'];return !w.vx && !w.vz;},{timeout:3000});
+  const touchFirst=await controller();
+  const moved=[touchFirst.x-touchFirstStart.x,touchFirst.z-touchFirstStart.z], travel=Math.hypot(...moved);
+  const along=-(moved[0]*Math.sin(touchFirst.yaw)+moved[1]*Math.cos(touchFirst.yaw))/(travel||1);
+  console.log('Touch first person:',{travel:+travel.toFixed(3),along:+along.toFixed(3),yaw:+(touchFirst.yaw-touchFirstStart.yaw).toFixed(3),pitch:+(touchFirst.pitch-touchFirstStart.pitch).toFixed(3)});
+  assert(touchFirst.firstPerson && !touchFirst.visible && travel>.02 && along>.9,'Touch joystick walks along the first-person view');
+  assert(touchFirst.yaw<touchFirstStart.yaw-.1 && touchFirst.pitch>touchFirstStart.pitch,'Touch swipe looks around in first person');
   await page.evaluate(()=>Resort.navigation.applyView({x:-1,z:25}));
   await page.waitForSelector('#interact:enabled');
   await page.tap('#interact');

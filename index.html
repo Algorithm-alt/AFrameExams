@@ -8,14 +8,14 @@
   <link rel="icon" href="assets/images/haven.svg">
   <link rel="preload" href="assets/images/retreat.jpg" as="image">
   <!-- Build version: bump ?v= on each release; js/main.js reuses its own ?v= for the 3D engine scripts. -->
-  <link rel="stylesheet" href="css/style.css?v=4.2.0">
-  <link rel="stylesheet" href="css/resort.css?v=4.2.0">
-  <link rel="stylesheet" href="css/responsive.css?v=4.2.0">
-  <script defer src="js/config.js?v=4.2.0"></script>
-  <script defer src="js/facilities.js?v=4.2.0"></script>
-  <script defer src="js/inquiry.js?v=4.2.0"></script>
-  <script defer src="js/ui.js?v=4.2.0"></script>
-  <script defer src="js/main.js?v=4.2.0"></script>
+  <link rel="stylesheet" href="css/style.css?v=4.3.0">
+  <link rel="stylesheet" href="css/resort.css?v=4.3.0">
+  <link rel="stylesheet" href="css/responsive.css?v=4.3.0">
+  <script defer src="js/config.js?v=4.3.0"></script>
+  <script defer src="js/facilities.js?v=4.3.0"></script>
+  <script defer src="js/inquiry.js?v=4.3.0"></script>
+  <script defer src="js/ui.js?v=4.3.0"></script>
+  <script defer src="js/main.js?v=4.3.0"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -244,6 +244,7 @@
       </aside>
       <div class="hud-bottom"><div id="places"></div><button id="clock" aria-expanded="false" aria-controls="lighting"><svg><use href="#sun-icon"/></svg><span id="hud-clock">Lighting</span></button></div>
       <div id="cursor-tooltip" hidden></div>
+      <div id="reticle" aria-hidden="true"></div>
       <div id="tour-toast" role="status" hidden></div>
       <aside id="info-panel" hidden aria-labelledby="info-title">
         <button class="circle dismiss" aria-label="Close information"><svg><use href="#close"/></svg></button>
@@ -261,7 +262,8 @@
     <button class="circle dismiss" aria-label="Close guide"><svg><use href="#close"/></svg></button>
     <div class="eyebrow">Tour guide</div><h2 id="guide-title">Find your way</h2>
     <dl>
-      <dt>View</dt><dd>Click open scenery for free mouse look (Esc releases the cursor), or drag or swipe the scene to look around. The camera settles behind the guest as you travel. Scroll to zoom in third person. Press V or tap the eye to switch views.</dd>
+      <dt>View</dt><dd>Click open scenery for free mouse look (Esc releases the cursor), or drag or swipe the scene to look around. The camera settles behind the guest as you travel. Scroll to zoom in third person. Press V or tap the eye to switch views. In first person with mouse look, a centre dot marks what you face: click to select it.</dd>
+      <dt>Comfort</dt><dd><label class="setting"><input type="checkbox" id="camera-bob"> Gentle camera bob while walking in first person</label></dd>
       <dt>Move</dt><dd>Walk with WASD or the arrows. Hold Shift to run. Space makes a short jump with enough headroom. On touch screens, drag the joystick to walk or push it to the edge to run.</dd>
       <dt>Discover</dt><dd>Face a nearby door, board, gold marker or bell and press E or tap the action button. You can also select objects directly.</dd>
       <dt>Travel</dt><dd>Use the bottom menu to jump to a facility. Select the clock to change the lighting.</dd>

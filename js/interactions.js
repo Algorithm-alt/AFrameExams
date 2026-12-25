@@ -67,8 +67,12 @@
     document.addEventListener('resort:hover',e=>{
       tip.textContent=e.detail.label;
       tip.hidden=false;
+      document.body.classList.add('aim-hover');
     });
-    document.addEventListener('resort:hover-end',()=>{tip.hidden=true;});
+    document.addEventListener('resort:hover-end',()=>{
+      tip.hidden=true;
+      document.body.classList.remove('aim-hover');
+    });
     scene.addEventListener('resort-interact',e=>{
       if (R.ui.blocked()) return;
       tip.hidden=true;

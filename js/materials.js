@@ -135,6 +135,20 @@
     },
     mirror: { color: '#cfe0e6', roughness: 0.04, metalness: 0.95 },
     rubber: { color: '#2b2f33', roughness: 0.96 },
+    // Fitness centre: light sports floor, brushed-steel frames, dark pads and teal
+    // accents, so the equipment reads clearly against the floor and walls.
+    gymFloor: { map: 'concrete', repeat: [6, 4], color: '#82938f', roughness: 0.88 },
+    gymLane: { color: '#2f7f7a', roughness: 0.9 },
+    gymFrame: { color: '#c3cbcf', roughness: 0.32, metalness: 0.6 },
+    gymPad: { color: '#20262b', roughness: 0.8 },
+    gymAccent: { color: '#1f8f88', roughness: 0.45, metalness: 0.2 },
+    gymWall: { map: 'plaster', repeat: [3, 1], color: '#5b949c', roughness: 0.9 },
+    // Street lamp posts use their own key so the camera can treat them as slim poles.
+    lampPost: { color: '#2b2e31', roughness: 0.38, metalness: 0.7 },
+    // Stair handrail and balusters: same finishes as gold / woodDark, separate keys so
+    // the sloped rail's bounding box never counts as a camera obstruction.
+    rail: { color: '#d6b56d', roughness: 0.28, metalness: 0.82 },
+    railPost: { map: 'wood', repeat: [2, 2], color: '#86705b', roughness: 0.76 },
     screen: { color: '#0a1620', roughness: 0.25, emissive: '#1d4258', emissiveIntensity: 0.6 },
     bottleGreen: { color: '#2f6b4a', roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 },
     bottleAmber: { color: '#b0712f', roughness: 0.15, metalness: 0.1, transparent: true, opacity: 0.85 },
@@ -143,6 +157,12 @@
     lamp: { color: '#fff4dc', roughness: 0.4, emissive: '#ffd9a0', emissiveIntensity: 1.25, live: true },
     lampCool: { color: '#ffffff', roughness: 0.4, emissive: '#eaf4ff', emissiveIntensity: 1.05, live: true },
     lantern: { color: '#ffe9c4', roughness: 0.5, emissive: '#ffb85c', emissiveIntensity: 1.2, live: true },
+    streetLamp: { color: '#fff1d6', roughness: 0.35, emissive: '#ffd08a', emissiveIntensity: 0.2, live: true },
+    // Warm pool of lamplight on the ground: additive radial glow, faded in at night.
+    lightPool: {
+      basic: true, canvas: 'glow', color: '#ffc77a', transparent: true, opacity: 0, depthWrite: false,
+      blending: 'additive', fog: false, live: true,
+    },
 
     // --- flowers ---
     flowerGold: { color: '#e8c25a', roughness: 0.8 },
@@ -249,6 +269,26 @@
     return tex;
   }
 
+  // Soft radial falloff generated once in a canvas (no extra image download).
+  let glow = null;
+  function glowTexture() {
+    if (glow) return glow;
+    const THREE = window.AFRAME.THREE;
+    const c = document.createElement('canvas');
+    c.width = c.height = 128;
+    const g = c.getContext('2d');
+    const gradient = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+    gradient.addColorStop(0, 'rgba(255,255,255,1)');
+    gradient.addColorStop(0.35, 'rgba(255,255,255,0.55)');
+    gradient.addColorStop(0.7, 'rgba(255,255,255,0.16)');
+    gradient.addColorStop(1, 'rgba(255,255,255,0)');
+    g.fillStyle = gradient;
+    g.fillRect(0, 0, 128, 128);
+    glow = new THREE.CanvasTexture(c);
+    glow.colorSpace = THREE.SRGBColorSpace;
+    return glow;
+  }
+
   function sideOf(value) {
     const THREE = window.AFRAME.THREE;
     return value === 'double' ? THREE.DoubleSide : THREE.FrontSide;
@@ -265,7 +305,7 @@
     const THREE = window.AFRAME.THREE;
     let mat;
     if (p.basic) {
-      const map = p.map ? textureFor(p.map, p.repeat) : null;
+      const map = p.canvas === 'glow' ? glowTexture() : p.map ? textureFor(p.map, p.repeat) : null;
       mat = new THREE.MeshBasicMaterial({
         color: new THREE.Color(p.color || '#ffffff'),
         map,
@@ -276,6 +316,13 @@
         depthWrite: p.depthWrite !== undefined ? p.depthWrite : !p.transparent,
         fog: p.fog !== false,
       });
+      if (p.blending === 'additive') {
+        mat.blending = THREE.AdditiveBlending;
+        // Sit just above paths and lawns without z-fighting.
+        mat.polygonOffset = true;
+        mat.polygonOffsetFactor = -2;
+        mat.polygonOffsetUnits = -2;
+      }
     } else {
       const params = {
         color: new THREE.Color(p.color || '#ffffff'),

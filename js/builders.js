@@ -33,6 +33,14 @@
     const sign = (m,x,y,z,w,h,yaw=0) => mesh('plane',m,x,y,z,w,h,1,yaw);
     const block = (x,z,w,d,tag,rot=0) => attrs.push(group(
       `${point(x,0,z)} collider-box="w: ${w}; d: ${d}; rot: ${rot}; tag: ${tag}"`,''));
+    // Collider with an explicit vertical extent (upper floors, stair balustrades).
+    const levelBlock = (x,z,w,d,tag,y0,y1) => attrs.push(group(
+      `${point(x,0,z)} collider-box="w: ${w}; d: ${d}; tag: ${tag}; y0: ${y0}; y1: ${y1}"`,''));
+    // Explicit walkable surfaces above ground level, and isolated street-lamp poles.
+    const walkable = [], poles = [];
+    const walk = (x0,x1,z0,z1,top) => walkable.push({min:{x:x0,y:top-0.05,z:z0},max:{x:x1,y:top,z:z1}});
+    // Axis-aligned box from extents (slabs split around a stairwell).
+    const span = (m,x0,x1,y,h,z0,z1) => box(m,(x0+x1)/2,y,(z0+z1)/2,x1-x0,h,z1-z0);
     function solid(m,x,y,z,w,h,d,tag,yaw=0) {
       box(m,x,y,z,w,h,d,yaw);
       if (y-h/2 < 2) block(x,z,w,d,tag,yaw);
@@ -45,6 +53,20 @@
     function light(x,y,z,power,color='#ffce88') {
       attrs.push(group(`${point(x,y,z)} data-night-light data-base-intensity="${power}"
         light="type: point; color: ${color}; intensity: 1; distance: 17; decay: 1.65"`,''));
+    }
+    // 3.6 m street lamp: slim post, lantern globe and a warm pool of light on the
+    // ground. All parts are batched; the glow fades in with the day-night cycle.
+    function streetLamp(x,z) {
+      cyl('lampPost',x,0.15,z,0.17,0.3);
+      cyl('lampPost',x,1.75,z,0.065,3.2);
+      cyl('gold',x,0.32,z,0.18,0.05);
+      cyl('lampPost',x,3.37,z,0.13,0.06);
+      ball('streetLamp',x,3.56,z,0.19,1.15);
+      cyl('lampPost',x,3.8,z,0.2,0.05);
+      cyl('gold',x,3.86,z,0.06,0.08);
+      mesh('plane','lightPool',x,0.1,z,11,11,1,0,-90);
+      block(x,z,0.34,0.34,'lamp');
+      poles.push({x,z,r:0.09,top:3.9});
     }
     const infoSigns = {
       reception: 'signDirectory',
@@ -525,8 +547,44 @@
       villaDoor('lagoon-villa-door',lx-0.8,-60.0,'Open Lagoon Villa door');
       box('signBoard',lx-3.4,3.2,-59.82,4.0,0.66,0.08);
       sign('signLagoonVilla',lx-3.4,3.2,-59.76,3.7,0.6);
-      box('woodDark',lx,3.55,lz,13.8,0.28,12.2);
-      box('ceilingWood',lx,3.72,lz,13.5,0.08,11.9);
+      // Upper floor slab and ceiling, split around the stairwell (x -42.6..-40.725, z -66.1..-62.4).
+      for (const [x0,x1,z0,z1] of [[-53.4,-42.6,-72.1,-59.9],[-42.6,-39.6,-72.1,-66.1],[-42.6,-39.6,-62.4,-59.9],[-40.725,-39.6,-66.1,-62.4]]) {
+        span('woodDark',x0,x1,3.55,0.28,z0,z1);
+        span('ceilingWood',Math.max(x0,-53.25),Math.min(x1,-39.75),3.72,0.08,Math.max(z0,-71.95),Math.min(z1,-60.05));
+      }
+      // Walkable upper floor (top 3.89 m): bedroom, stair landing and balcony.
+      for (const [x0,x1,z0,z1] of [[-52.3,-42.6,-71.3,-61.0],[-42.6,-40.725,-71.3,-66.1],[-42.6,-40.725,-62.4,-61.0]]) {
+        span('woodLight',x0,x1,3.875,0.03,z0,z1);
+        walk(x0,x1,z0,z1,3.89);
+      }
+      walk(-51.6,-41.4,-61.0,-57.6,3.88);
+      // Staircase along the east wall: 17 treads of 0.2 m rising south to the
+      // landing; the 18th rise is the upper floor. Bottom step at z -67.5.
+      const rise=(3.89-0.31)/18, sx=-41.65;
+      for (let k=1;k<=17;k++) {
+        const top=0.31+k*rise, z0=-67.5+(k-1)*0.3, zc=z0+0.15;
+        box('plaster',sx,(0.31+top-0.04)/2,zc,1.8,top-0.04-0.31,0.3);
+        box('deckWood',sx,top-0.02,zc,1.82,0.04,0.32);
+        walk(-42.55,-40.75,z0,z0+0.3,top);
+        if (k%4===1) box('railPost',-42.6,top+0.475,zc,0.05,0.95,0.05);
+      }
+      // Sloped handrail (bottom 1.26 m at z -67.5, top 4.64 m at z -62.4), stair
+      // wall under the upper east wall, and the wall closing the space under the landing.
+      box('rail',-42.6,2.95,-64.95,0.06,0.06,6.12,0,-33.5);
+      box('plaster',-40.62,1.86,-63.825,0.25,3.1,7.35);
+      box('plaster',-42.6,1.86,-61.275,0.1,3.1,2.25);
+      // Upstairs glass balustrade around the stairwell.
+      box('glass',-42.6,4.39,-64.25,0.04,1.0,3.7);
+      box('gold',-42.6,4.92,-64.25,0.08,0.06,3.75);
+      box('glass',-41.66,4.39,-66.1,1.87,1.0,0.04);
+      box('gold',-41.66,4.92,-66.1,1.95,0.06,0.08);
+      for (const [x,z] of [[-42.6,-66.1],[-42.6,-62.4],[-40.75,-66.1]]) box('woodDark',x,4.4,z,0.07,1.04,0.07);
+      // Stair colliders: a balustrade on every level, the walls at ground level and
+      // the upstairs stairwell rail above head height of anyone on the stairs.
+      levelBlock(-42.6,-64.95,0.1,5.1,'balustrade',-1,9);
+      block(-42.6,-61.275,0.1,2.25,'wall');
+      block(-40.62,-63.825,0.25,7.35,'wall');
+      levelBlock(-41.66,-66.1,1.9,0.1,'rail',3.6,9);
       box('deckWood',lx,3.78,-59.3,10.4,0.2,3.4);
       for (const x of [-50.6,-42.4]) post(x,-57.8,0.2,2.9);
       box('glass',lx,4.35,-57.65,10.4,0.95,0.06);
@@ -540,7 +598,11 @@
       for (const x of [-50.5,-42.5]) planter(x,-58.2,3.88);
       box('plaster',lx,5.3,-71.4,12.0,3.0,0.25);
       for (const s of sides) box('plaster',lx+s*5.9,5.3,-66.2,0.25,3.0,10.4);
-      box('glass',lx,5.3,-61.0,11.6,2.7,0.08);
+      // Upstairs glass front with an open doorway (x -45.9..-44.35) onto the balcony.
+      box('glass',-49.1,5.3,-61.0,6.4,2.7,0.08);
+      box('glass',-42.525,5.3,-61.0,3.65,2.7,0.08);
+      box('woodDark',-45.125,6.45,-61.0,1.55,0.4,0.16);
+      for (const x of [-45.95,-44.3]) box('woodDark',x,5.3,-61.0,0.1,2.8,0.18);
       for (let i=0;i<5;i++) box('woodDark',-51.4+i*2.45,5.3,-61.0,0.12,2.8,0.16);
       box('ceilingWood',lx,6.85,lz,13.0,0.12,11.8);
       box('woodDark',lx,6.94,lz,13.4,0.18,12.2);
@@ -552,9 +614,10 @@
       box('fabricTeal',-51.55,0.9,-65.0,0.26,0.4,1.7,0,0,8);
       table(-48.4,0.31,-65.5,0.9,0.8,'woodLight');
       chair(-47.0,0.31,-65.5,90,'fabricGold');
-      table(-43.0,0.31,-64.0,1.5,0.85,'woodLight');
-      chair(-43.0,0.31,-65.05,180,'fabricIvory');
-      chair(-43.0,0.31,-62.95,0,'fabricIvory');
+      // Dining table sits west of the staircase.
+      table(-44.8,0.31,-64.0,1.5,0.85,'woodLight');
+      chair(-44.8,0.31,-65.05,180,'fabricIvory');
+      chair(-44.8,0.31,-62.95,0,'fabricIvory');
       solid('woodDark',-43.0,0.9,-70.2,3.2,1.3,0.7,'counter');
       box('marble',-43.0,1.58,-70.2,3.4,0.08,0.85);
       box('rug',lx,3.905,-68.2,3.8,0.02,3.0);
@@ -567,6 +630,18 @@
       block(lx+2.2,-58.8,0.71,1.95,'lounger');
       for (const [x,z] of [[-52.6,-58.2],[-40.4,-58.2]]) planter(x,z,0.37);
       light(lx,3.0,-62.5,16);
+      // Upper level colliders (apply only to a guest whose body reaches above 3 m).
+      const up=(x,z,w,d,tag)=>levelBlock(x,z,w,d,tag,3,9);
+      up(lx,-71.4,12.2,0.3,'wall');
+      for (const s of sides) up(lx+s*5.9,-66.2,0.3,10.4,'wall');
+      up(-49.1,-61.0,6.4,0.2,'glass');
+      up(-42.525,-61.0,3.65,0.2,'glass');
+      up(lx,-68.6,2.3,2.1,'bed');
+      up(lx,-57.65,10.4,0.15,'rail');
+      for (const s of sides) up(lx+s*5.1,-59.3,0.15,3.4,'rail');
+      for (const x of [-50.5,-42.5]) up(x,-58.2,0.8,0.8,'pot');
+      up(lx,-58.3,0.9,0.65,'table');
+      light(lx,6.2,-66.5,12,'#ffe6bd');
 
       box('signBoard',-38,2.4,-60.2,3.2,0.7,0.1);
       sign('signVillas',-38,2.4,-60.12,3.0,0.64);
@@ -649,7 +724,13 @@
       box('path',-26.6,0.025,-25.3,18.6,0.06,3.2);
       box('paving',-36,0.024,-26.0,22.0,0.055,6.2);
       box('stone',cx,0.11,cz,23.0,0.22,13.2);
-      box('rubber',cx,0.245,cz,21.8,0.05,11.8);
+      box('gymFloor',cx,0.245,cz,21.8,0.05,11.8);
+      // Teal training zones under the cardio machines and free weights.
+      box('gymLane',-41.6,0.273,-40.0,9.4,0.006,2.9);
+      box('gymLane',-30.8,0.273,-36.5,7.6,0.006,2.2);
+      box('gymLane',-28.8,0.273,-39.4,6.6,0.006,2.6);
+      // Deep-teal feature wall behind the equipment.
+      box('gymWall',cx,1.75,-41.93,21.6,2.6,0.05);
       box('woodLight',cx,0.255,-31.4,21.6,0.04,3.4);
       solid('plaster',cx,2.15,-42.1,22.2,4.0,0.3,'wall');
       for (const s of sides) solid('plaster',cx+s*11.1,2.15,cz,0.3,4.0,11.9,'wall');
@@ -679,43 +760,43 @@
       cyl('metalLight',-32.5,0.85,-32.5,0.2,1.1);
       for (const x of [-45.2,-42.8,-40.4,-38.0]) {
         const z=-40.0;
-        box('rubber',x,0.38,z,0.78,0.14,1.85);
-        for (const s of sides) box('metalDark',x+s*0.36,0.48,z,0.06,0.12,1.85);
-        box('metalDark',x,0.48,z+0.78,0.78,0.22,0.45);
-        for (const s of sides) box('metalDark',x+s*0.32,1.0,z+0.7,0.07,1.0,0.07);
+        box('gymPad',x,0.38,z,0.78,0.14,1.85);
+        for (const s of sides) box('gymFrame',x+s*0.36,0.48,z,0.06,0.12,1.85);
+        box('gymAccent',x,0.48,z+0.78,0.78,0.22,0.45);
+        for (const s of sides) box('gymFrame',x+s*0.32,1.0,z+0.7,0.07,1.0,0.07);
         box('screen',x,1.42,z+0.75,0.66,0.36,0.06);
         box('metalLight',x,1.12,z+0.62,0.78,0.05,0.06);
         block(x,z,1.0,2.1,'treadmill');
       }
       for (const x of [-33.5,-30.8,-28.1]) {
         const z=-36.5;
-        box('metalDark',x,0.3,z+0.45,0.55,0.08,0.1);
-        box('metalDark',x,0.3,z-0.45,0.55,0.08,0.1);
-        box('metalDark',x,0.34,z,0.1,0.1,1.0);
-        mesh('column','metalDark',x,0.6,z+0.42,0.24,0.1,0.24,0,0,90);
-        box('metalDark',x,0.85,z+0.42,0.08,0.95,0.08);
-        box('metalDark',x,1.3,z+0.38,0.55,0.06,0.08);
-        for (const s of sides) box('rubber',x+s*0.24,1.28,z+0.38,0.08,0.12,0.1);
-        box('metalDark',x,0.72,z-0.35,0.07,0.7,0.07);
-        box('rubber',x,1.08,z-0.35,0.2,0.07,0.36);
+        box('gymFrame',x,0.3,z+0.45,0.55,0.08,0.1);
+        box('gymFrame',x,0.3,z-0.45,0.55,0.08,0.1);
+        box('gymFrame',x,0.34,z,0.1,0.1,1.0);
+        mesh('column','gymAccent',x,0.6,z+0.42,0.24,0.1,0.24,0,0,90);
+        box('gymFrame',x,0.85,z+0.42,0.08,0.95,0.08);
+        box('gymFrame',x,1.3,z+0.38,0.55,0.06,0.08);
+        for (const s of sides) box('gymPad',x+s*0.24,1.28,z+0.38,0.08,0.12,0.1);
+        box('gymFrame',x,0.72,z-0.35,0.07,0.7,0.07);
+        box('gymPad',x,1.08,z-0.35,0.2,0.07,0.36);
         mesh('column','gold',x,0.42,z-0.05,0.03,0.48,0.03,0,0,90);
         for (const s of sides) box('black',x+s*0.24,0.46,z-0.05,0.16,0.04,0.12);
         block(x,z,0.72,1.3,'bike');
       }
       for (const y of [0.62,1.05]) {
-        box('metalDark',-26.0,y,-39.0,0.55,0.07,3.2);
+        box('gymFrame',-26.0,y,-39.0,0.55,0.07,3.2);
         for (const z of [-40.4,-39.3,-38.2,-37.6]) {
-          mesh('column','metalDark',-26.0,y+0.12,z,0.028,0.44,0.028,0,0,90);
-          for (const s of sides) mesh('column','metalDark',-26.0+s*0.2,y+0.12,z,0.1,0.08,0.1,0,0,90);
+          mesh('column','gymFrame',-26.0,y+0.12,z,0.028,0.44,0.028,0,0,90);
+          for (const s of sides) mesh('column','black',-26.0+s*0.2,y+0.12,z,0.1,0.08,0.1,0,0,90);
         }
       }
-      for (const z of [-40.5,-37.5]) box('metalDark',-26.0,0.8,z,0.08,1.2,0.08);
+      for (const z of [-40.5,-37.5]) box('gymFrame',-26.0,0.8,z,0.08,1.2,0.08);
       block(-26.0,-39.0,0.8,3.4,'rack');
-      box('rubber',-31.5,0.62,-39.8,0.36,0.1,1.6);
-      for (const z of [-40.5,-39.1]) box('metalDark',-31.5,0.45,z,0.3,0.42,0.08);
-      for (const z of [-40.7,-38.9]) box('metalDark',-31.5,1.05,z,0.08,1.2,0.08);
+      box('gymPad',-31.5,0.62,-39.8,0.36,0.1,1.6);
+      for (const z of [-40.5,-39.1]) box('gymFrame',-31.5,0.45,z,0.3,0.42,0.08);
+      for (const z of [-40.7,-38.9]) box('gymFrame',-31.5,1.05,z,0.08,1.2,0.08);
       mesh('column','metalLight',-31.5,1.4,-40.6,0.028,2.2,0.028,0,0,90);
-      for (const x of [-32.4,-32.2,-30.8,-30.6]) mesh('column','metalDark',x,1.4,-40.6,0.24,0.07,0.24,0,0,90);
+      for (const x of [-32.4,-32.2,-30.8,-30.6]) mesh('column','black',x,1.4,-40.6,0.24,0.07,0.24,0,0,90);
       block(-31.5,-39.8,2.4,1.8,'bench');
       for (const x of [-44.0,-45.2]) box('fabricTeal',x,0.285,-33.2,0.78,0.02,2.0);
       cyl('stone',-40.0,0.3,-26.2,1.25,0.55);
@@ -747,10 +828,36 @@
           group('pulse-animation',visual)));
       }
     }
-    grounds(); reception(); garden(); pool(); dining(); villas(); conference(); fitness(); landscape(); markers();
+    // Street lighting along the entrance road, plaza, every main path and the
+    // facility forecourts, plus three real lights where the paths are longest.
+    function streets() {
+      for (const s of sides) {
+        streetLamp(s*4.9,58.9);     // entrance road (behind the arrival point) and plaza
+        streetLamp(s*13.6,43);
+        streetLamp(s*15.6,22);      // reception side paths
+        streetLamp(s*15.6,34);
+      }
+      streetLamp(-15.4,11.8);       // east-west promenade junctions
+      streetLamp(10.2,11.9);
+      streetLamp(-2.5,6);           // central garden path
+      streetLamp(2.5,-10);
+      for (const z of [-6,-20,-34,-48]) streetLamp(-15.5,z);   // villa walk
+      streetLamp(-20.2,-57.2);      // villa forecourt
+      streetLamp(-38,-52.6);
+      streetLamp(-54.6,-57.2);
+      streetLamp(35.6,-9.5);        // conference walk
+      streetLamp(40.4,-17.5);
+      streetLamp(-21.5,-27.4);      // fitness walk
+      streetLamp(-28,16.7);         // restaurant forecourt
+      streetLamp(29.6,17.6);        // pool forecourt
+      light(0,3.6,50,16);
+      light(-15.6,3.6,-13,14);
+      light(-15.6,3.6,-41,14);
+    }
+    grounds(); reception(); garden(); pool(); dining(); villas(); conference(); fitness(); landscape(); streets(); markers();
     for(let i=0;i<3;i++) attrs.push(group(`${point(0,70+i*10,-125+i*90)} cloud-drift="phase: ${i*100+35}"`,
       part('cloud','plane; width: 90; height: 42',0,0,0,'rotation="-90 0 0"')));
-    return {batches, markup:attrs.join('')};
+    return {batches, markup:attrs.join(''), walkable, poles};
   }
 
   A.registerComponent('resort-architecture', {

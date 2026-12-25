@@ -78,6 +78,25 @@ The next session must read `HANDOVER.md`, `PROJECT_STATUS.md` and `DEVELOPMENT_P
 
 ## 4. CURRENT PROBLEM
 
+**Status update 4 (25 Dec 2026, build 4.4.0, first-person polish):** see `PROJECT_STATUS.md` "Milestone 4 refinement 4". The shared `GuestCamera` (`js/player.js`) gained:
+- `view()`: the first-person eye, with step smoothing and the optional bob.
+- `settle()`: the eased V transition and body visibility.
+- `aim()`/`park()`/`pick()`: the first-person reticle selection.
+- `setBob()`.
+
+Tuning constants sit next to the chase constants: `EYE_RATE`, `EYE_LAG`, `BOB`, `SWITCH`, `LOOK_RANGE`. In `resort-walk` (`js/navigation.js`), `FIRST` holds the first-person speed shares and acceleration rates, and `THIRD` keeps the chase rates. The new `edge()` corner assist uses `CORNER` offsets and applies to both views. QA waits for `camera.blend>=1` after V before checking final poses. **Manual play testing in a real browser and on touch devices is still required**, including feel, bob comfort and real pointer lock.
+
+**Status update 3 (25 Dec 2026, build 4.3.0):** see `PROJECT_STATUS.md` "Milestone 4 refinement 3".
+- **Lagoon Villa staircase:** 17 treads on the east wall lead to a walkable upper floor (3.89 m) and the balcony (3.88 m) through a new doorway in the upstairs glass.
+- **Height-aware movement:**
+  - `collider-box` `y0`/`y1` give colliders a vertical extent.
+  - `collides`/`groundAt`/`headroom` take the guest's `y`.
+  - Explicit `walkable` floors come from `buildWorld`.
+- **Gym:** recoloured with new `gym*` material presets.
+- **Street lighting:** 24 lamp posts with additive ground glow driven by `day-night-cycle`, plus three point lights.
+- **Ground-floor rule:** floors only count within a 0.45 m step, so ground-floor movement is unchanged.
+- **Placement constraint:** lamps must stay out of the spawn path (−5, 51.5 heading −z), because the V-in-motion test walks straight ahead.
+
 **Status update 2 (24 Dec 2026, build 4.2.0, GTA V-inspired polish):** see `PROJECT_STATUS.md` "Milestone 4 refinement 2" for the review findings and the full change table. Summary:
 - **Framing and FOV:** aim point 1.5 m, 0.3 m shoulder, 4.0 m boom, 62° FOV with portrait widening.
 - **Rotation:** towed and heading yaw terms, a 1.2 s manual hold and pitch re-levelling.
@@ -133,6 +152,23 @@ Current mismatch to investigate first:
   - mouse-look wiring (pointer lock API stubbed).
 
   Final runs are recorded in the session report.
+
+- **Refinement 3 QA (build 4.3.0):** new checks:
+  - stair climb, bedroom, balcony doorway and rail, and the descent;
+  - the stair balustrade blocks a side entry;
+  - per-level colliders and floors;
+  - street lamps lit with visible ground glow at night and off by day;
+  - lamp posts are solid;
+  - gym luminance contrast.
+
+  This machine serves the project at `/Examination/`, so runs use `QA_URL=http://localhost/Examination/`. Development runs caught two problems, both fixed:
+  - an entrance lamp in the spawn walking path;
+  - gym frames that were too close in brightness to the first floor colour.
+
+  Final-code results:
+  - Five full runs: four passed and one failed. The failure was the unchanged mobile "Touch walking, orbit and release" check, which depends on frame timing and passed on the next run. Its assertion message now prints the positions and speeds.
+  - The last two runs passed back to back.
+  - The landing-page link check also timed out once during development and passed on rerun.
 
 ## 6. NEXT DEVELOPMENT TASK
 

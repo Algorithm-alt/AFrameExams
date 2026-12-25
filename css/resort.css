@@ -30,6 +30,14 @@ progress::-webkit-progress-value{background:var(--gold);transition:width .2s}
 #control-hint,#hud #interact{position:absolute;bottom:96px;background:#092c25dc;border:1px solid #fff4;border-radius:24px;left:50%;transform:translateX(-50%);white-space:nowrap}
 #control-hint{font-size:11px;padding:7px 16px;pointer-events:none}
 body.mouse-look #cursor-tooltip{display:none}
+/* First-person mouse look: a small centre reticle marks the selection ray; the label
+   of what it rests on appears just below it. */
+#reticle{display:none;position:absolute;left:50%;top:50%;width:6px;height:6px;margin:-3px 0 0 -3px;border-radius:50%;background:#fffbe9;box-shadow:0 0 0 1.5px #092c25aa;pointer-events:none;transition:transform .12s,background .12s}
+body.mouse-look.first-view #reticle{display:block}
+body.aim-hover #reticle{background:var(--gold);transform:scale(1.7)}
+body.mouse-look.first-view #cursor-tooltip:not([hidden]){display:flex;left:50%!important;top:calc(50% + 18px)!important;transform:translateX(-50%)}
+#help-modal .setting{display:flex;gap:8px;align-items:center;cursor:pointer}
+#help-modal .setting input{width:18px;height:18px;accent-color:var(--teal,#0f5c4d)}
 #hud #interact{color:var(--gold);font-weight:600}
 #hud #interact:hover{background:var(--gold);color:var(--ink)}
 #interact kbd{font:inherit;border:1px solid;border-radius:5px;padding:0 5px}

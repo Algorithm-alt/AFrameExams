@@ -555,6 +555,15 @@
       if (lampCool) lampCool.emissiveIntensity = 0.25 + night * 1.05;
       const lantern = R.materials.getLive('lantern');
       if (lantern) lantern.emissiveIntensity = 0.25 + night * 1.35;
+      // Street lamps switch on through dusk; their ground glow is drawn only when lit.
+      const dusk = smoothstep(0.15, 0.75, night);
+      const streetLamp = R.materials.getLive('streetLamp');
+      if (streetLamp) streetLamp.emissiveIntensity = 0.2 + dusk * 2.6;
+      const pool = R.materials.getLive('lightPool');
+      if (pool) {
+        pool.opacity = 0.62 * dusk;
+        pool.visible = dusk > 0.01;
+      }
       const cloud = R.materials.getLive('cloud');
       if (cloud) {
         cloud.color.copy(C.cloudNight).lerp(C.cloudDay, s);
@@ -656,7 +665,7 @@
       const s = Math.abs(Math.sin(yaw));
       const hw = c * (this.data.width / 2) + s * (this.data.thickness / 2);
       const hd = s * (this.data.width / 2) + c * (this.data.thickness / 2);
-      this.collider = { id: this.id, x: cx, z: cz, hw: hw, hd: hd, active: !this.openState, tag: 'door' };
+      this.collider = { id: this.id, x: cx, z: cz, hw: hw, hd: hd, active: !this.openState, tag: 'door', y0: -1, y1: 3.4 };
       // Once the doorway opens, keep the rotated leaf solid at its actual hinge.
       this.collider.touches = (x,z,radius) => {
         const angle=this.el.object3D.rotation.y;
@@ -723,6 +732,10 @@
       rot: { default: 0 },
       active: { default: true },
       tag: { default: 'static' },
+      // Vertical extent. Ground-level colliders stop below the Lagoon Villa's upper
+      // floor (3.89 m), so they never block a guest upstairs, and vice versa.
+      y0: { default: -1 },
+      y1: { default: 3.4 },
     },
 
     init: function () {
@@ -753,6 +766,8 @@
         hd: hd,
         active: this.data.active !== false,
         tag: this.data.tag,
+        y0: this.data.y0,
+        y1: this.data.y1,
       };
       R.navigation.addStaticCollider(this.collider);
     },

@@ -29,7 +29,7 @@
       <a-entity id="environment" day-night-cycle="time: 14; auto: true; cycleSeconds: 600"></a-entity>
     </a-scene>`;
     const scene=template.content.querySelector('a-scene');
-    R.player.indexWorld(world.batches);
+    R.player.indexWorld(world.batches,world.walkable,world.poles);
     const models=Array.from(scene.querySelectorAll('[data-model]'));
     let count=0;
     const pending=models.map(el=>new Promise((resolve,reject)=>{
