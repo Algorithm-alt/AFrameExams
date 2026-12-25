@@ -28,27 +28,47 @@
   const TILT=.2;           // the lens looks this far below the orbit pitch
   const SHOULDER=.3;       // subtle right-shoulder offset at the default distance (landscape)
   const ZOOM={min:2.4,base:4,max:6.5,sprint:.3};
-  const FOV={first:70,third:62,minWide:50,max:82,sprint:4}; // vertical degrees; portrait widens to minWide horizontal
+  const FOV={first:70,third:62,minWide:50,max:82,sprint:4,sprintFirst:3.5}; // vertical degrees; portrait widens to minWide horizontal
   const DRAG=.7;           // share of the guest's sideways travel that swings the camera (1 = lens stays put)
   const WHISKER=.22;       // side probes (rad) that anticipate corners and pillars
   const SOFT=.45;          // fraction of a side-probe intrusion that is ignored
   const MOUSE_GAIN=.0022, DRAG_GAIN=.0035, TOUCH_GAIN=.006;
-  // First-person tuning. The eye rides 1.64 m above the feet; stair treads and
-  // step-downs ease in (EYE_RATE per second, lag capped at EYE_LAG) instead of
-  // popping, while jumps are followed almost directly.
-  const EYE_RATE={ground:14,air:40}, EYE_LAG=.3;
-  // Optional camera bob, per step: vertical (half peak-to-peak) and a sideways sway
-  // at half that rate. No roll and no pitch bob, to stay comfortable.
-  const BOB={walk:.011,run:.02,sway:.6,step:.76,stepRun:1.3};
-  const SWITCH=.3;         // seconds for the eased V transition between perspectives
+  // First-person eye. The lens sits at the head: 1.64 m above the feet and 8 cm
+  // forward. Height follows the feet on a critically damped spring (stiff on the
+  // ground, stiffer in the air) so stair treads, step-downs and jumps ease instead
+  // of snapping; a landing adds a short downward dip. Lag is bounded.
+  const EYE_FORWARD=.08;
+  const EYE_SPRING={ground:17,air:42}, EYE_LAG={low:-.32,high:.28}, EYE_KICK=2.0;
+  // Distance-driven camera bob, per step: vertical half amplitude, sideways sway
+  // share, step length (metres) walking and running. No roll and no pitch nod.
+  const BOB={walk:.016,run:.030,sway:.5,step:.74,stepRun:1.25};
+  // Idle breathing when standing still: very small vertical and lateral drift.
+  const IDLE={rise:.004,sway:.0015,rate:.22};
+  const SWITCH=.32;        // seconds for the eased V transition between perspectives
   const LOOK_RANGE={first:[-1.35,1.35],third:[-.85,.5]};
-  const BOB_KEY='ah-camera-bob';
-  function bobSetting() {
-    try {
-      const stored=localStorage.getItem(BOB_KEY);
-      if(stored) return stored==='on';
-    } catch {/* storage unavailable */}
-    return !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  // First-person look follows the raw mouse/touch target through a short
+  // exponential filter. Off = direct, light = 32/s (about 30 ms), standard = 16/s.
+  const LOOK_SMOOTH={off:0,light:32,standard:16};
+  const SETTING={bob:'ah-camera-bob',sensitivity:'ah-camera-sensitivity',smoothing:'ah-camera-smoothing',instant:'ah-camera-instant'};
+  function prefersReduced() {return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;}
+  function storedSetting(key) {try {return localStorage.getItem(key);} catch {/* storage unavailable */ return null;}}
+  function storeSetting(key,value) {try {localStorage.setItem(key,value);} catch {/* storage unavailable */}}
+  function clearSetting(key) {try {localStorage.removeItem(key);} catch {/* storage unavailable */}}
+  // Defaults follow the OS reduced-motion preference; explicit choices are kept.
+  function comfortDefaults() {
+    const reduce=prefersReduced();
+    return {bob:!reduce,sensitivity:1,smoothing:reduce?'off':'light',instant:reduce};
+  }
+  function loadComfort() {
+    const d=comfortDefaults();
+    const bob=storedSetting(SETTING.bob), smooth=storedSetting(SETTING.smoothing), instant=storedSetting(SETTING.instant);
+    const sensitivity=parseFloat(storedSetting(SETTING.sensitivity));
+    return {
+      bob:bob==='on'?true:bob==='off'?false:d.bob,
+      sensitivity:Number.isFinite(sensitivity)?clamp(sensitivity,.5,2):d.sensitivity,
+      smoothing:smooth&&smooth in LOOK_SMOOTH?smooth:d.smoothing,
+      instant:instant==='on'?true:instant==='off'?false:d.instant,
+    };
   }
 
   // Index once, before resort-architecture releases the instance matrices. Expand
@@ -290,26 +310,53 @@
       this.target=new T.Vector3();
       this.span=new T.Vector3();
       this.drag=null;
-      // First person: smoothed eye base (world y of the feet the eye rides on), camera bob,
-      // and the eased V transition (start pose in rig space, blend 0..1).
+      // First person: spring eye base (world y of the eye), camera bob, idle sway,
+      // smoothed look targets, and the eased V transition (start pose in rig space).
       this.eyeY=0;
-      this.bob=bobSetting();
+      this.eyeV=0;
+      const comfort=loadComfort();
+      this.bob=comfort.bob;
+      this.sensitivity=comfort.sensitivity;
+      this.smoothing=comfort.smoothing;
+      this.instantSwitch=comfort.instant;
       this.bobPhase=this.bobAmp=0;
+      this.idlePhase=0;
       this.blend=1;
       this.from=new T.Vector3();
       this.fromPitch=0;
       this.fromFov=FOV.third;
       this.eye=new T.Vector3();
+      this.fromWorld=new T.Vector3();
+      this.toWorld=new T.Vector3();
+      this.blendDelta=new T.Vector3();
       this.aimOrigin=new T.Vector3();
       this.aimDirection=new T.Vector3();
+      this.yawTarget=this.pitchTarget=0;
+      this.appliedYaw=this.appliedPitch=0;
       const scene=rig.sceneEl;
       this.events=new AbortController();
       const signal=this.events.signal;
-      const bobToggle=document.getElementById('camera-bob');
-      if(bobToggle) {
-        bobToggle.checked=this.bob;
-        bobToggle.addEventListener('change',()=>this.setBob(bobToggle.checked),{signal});
+      // Functional comfort controls (Tour guide → Comfort).
+      this.controls={
+        bob:document.getElementById('camera-bob'),
+        sensitivity:document.getElementById('look-sensitivity'),
+        sensitivityOut:document.getElementById('look-sensitivity-value'),
+        smoothing:document.getElementById('look-smoothing'),
+        instant:document.getElementById('camera-instant'),
+        reset:document.getElementById('comfort-reset'),
+      };
+      const c=this.controls;
+      if(c.bob) c.bob.addEventListener('change',()=>this.setBob(c.bob.checked),{signal});
+      if(c.sensitivity) c.sensitivity.addEventListener('input',()=>this.setSensitivity(c.sensitivity.value),{signal});
+      if(c.smoothing) c.smoothing.addEventListener('change',()=>this.setSmoothing(c.smoothing.value),{signal});
+      if(c.instant) c.instant.addEventListener('change',()=>this.setInstantSwitch(c.instant.checked),{signal});
+      if(c.reset) c.reset.addEventListener('click',()=>this.resetComfort(),{signal});
+      const motion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
+      if(motion) {
+        const follow=()=>this.applyReducedMotion();
+        motion.addEventListener?.('change',follow,{signal});
       }
+      this.syncComfortUI();
       const listen=(name,fn)=>scene.addEventListener(name,fn,{signal,passive:false});
       listen('pointerdown',e=>{
         if(this.locked || this.drag || e.button!==0 || R.ui.blocked() || e.target!==scene.canvas) return;
@@ -356,6 +403,7 @@
         if(locked===this.locked) return;
         this.locked=locked;
         document.body.classList.toggle('mouse-look',locked);
+        document.body.classList.remove('aim-hover');
         if(locked) {
           this.drag=null;
           if(this.first) this.aim(); else this.park();
@@ -373,17 +421,86 @@
     }
     // Shared by mouse look, mouse drag and touch swipe. Any manual input suspends
     // automatic realignment for ORBIT_HOLD and pitch levelling for LEVEL_HOLD.
+    // Third person stays direct as before; first person moves target orientation
+    // immediately and eases the rendered look toward it in smoothLook().
     look(dx,dy,gain) {
-      if(dx || dy) {this.manual=0; this.turn=0;}
-      this.yaw-=dx*gain;
+      if(!dx && !dy) return;
+      this.manual=0; this.turn=0;
+      const g=gain*this.sensitivity;
       const [low,high]=this.first?LOOK_RANGE.first:LOOK_RANGE.third;
-      this.pitch=clamp(this.pitch-dy*gain,low,high);
+      if(this.first) {
+        this.yawTarget-=dx*g;
+        this.pitchTarget=clamp(this.pitchTarget-dy*g,low,high);
+      } else {
+        this.yaw-=dx*g;
+        this.pitch=clamp(this.pitch-dy*g,low,high);
+        this.yawTarget=this.appliedYaw=this.yaw;
+        this.pitchTarget=this.appliedPitch=this.pitch;
+      }
     }
-    setBob(on) {
+    // Ease the rendered first-person orientation toward its target. Direct writes to
+    // yaw/pitch (teleports, tests or tooling) are detected and become the new target.
+    smoothLook(dt) {
+      if(this.yaw!==this.appliedYaw) {this.yawTarget=this.yaw; this.appliedYaw=this.yaw;}
+      if(this.pitch!==this.appliedPitch) {this.pitchTarget=this.pitch; this.appliedPitch=this.pitch;}
+      if(!this.first) return;
+      const rate=LOOK_SMOOTH[this.smoothing]||0;
+      if(!rate || dt<=0) {this.yaw=this.yawTarget; this.pitch=this.pitchTarget;}
+      else {
+        const k=1-Math.exp(-rate*dt);
+        this.yaw+=(this.yawTarget-this.yaw)*k;
+        this.pitch+=(this.pitchTarget-this.pitch)*k;
+        if(Math.abs(this.yawTarget-this.yaw)<1e-5) this.yaw=this.yawTarget;
+        if(Math.abs(this.pitchTarget-this.pitch)<1e-5) this.pitch=this.pitchTarget;
+      }
+      const [low,high]=LOOK_RANGE.first;
+      this.pitch=clamp(this.pitch,low,high);
+      this.appliedYaw=this.yaw; this.appliedPitch=this.pitch;
+    }
+    syncComfortUI() {
+      const c=this.controls; if(!c) return;
+      if(c.bob) c.bob.checked=this.bob;
+      if(c.smoothing) c.smoothing.value=this.smoothing;
+      if(c.sensitivity) c.sensitivity.value=String(this.sensitivity);
+      if(c.sensitivityOut) c.sensitivityOut.textContent=this.sensitivity.toFixed(1)+'×';
+      if(c.instant) c.instant.checked=this.instantSwitch;
+    }
+    setBob(on,persist=true) {
       this.bob=Boolean(on);
-      try {localStorage.setItem(BOB_KEY,this.bob?'on':'off');} catch {/* storage unavailable */}
-      const toggle=document.getElementById('camera-bob');
-      if(toggle) toggle.checked=this.bob;
+      if(persist) storeSetting(SETTING.bob,this.bob?'on':'off');
+      this.syncComfortUI();
+    }
+    setSensitivity(value,persist=true) {
+      const n=parseFloat(value);
+      this.sensitivity=Math.round(clamp(Number.isFinite(n)?n:1,.5,2)*10)/10;
+      if(persist) storeSetting(SETTING.sensitivity,String(this.sensitivity));
+      this.syncComfortUI();
+    }
+    setSmoothing(mode,persist=true) {
+      if(!(mode in LOOK_SMOOTH)) return;
+      this.smoothing=mode;
+      if(persist) storeSetting(SETTING.smoothing,mode);
+      this.syncComfortUI();
+    }
+    setInstantSwitch(on,persist=true) {
+      this.instantSwitch=Boolean(on);
+      if(persist) storeSetting(SETTING.instant,this.instantSwitch?'on':'off');
+      this.syncComfortUI();
+    }
+    // Back to the OS-aware defaults and forget saved overrides.
+    resetComfort() {
+      for(const key of Object.values(SETTING)) clearSetting(key);
+      this.applyReducedMotion();
+    }
+    // Apply the current reduced-motion defaults to every setting the visitor has
+    // not explicitly overridden.
+    applyReducedMotion() {
+      const d=comfortDefaults();
+      if(storedSetting(SETTING.bob)===null) this.bob=d.bob;
+      if(storedSetting(SETTING.sensitivity)===null) this.sensitivity=d.sensitivity;
+      if(storedSetting(SETTING.smoothing)===null) this.smoothing=d.smoothing;
+      if(storedSetting(SETTING.instant)===null) this.instantSwitch=d.instant;
+      this.syncComfortUI();
     }
     cursorEl() {return this.rig.sceneEl.querySelector('[cursor]');}
     // Park the 3D cursor ray in the sky so no hover state or tooltip lingers.
@@ -424,12 +541,13 @@
       if(this.locked && (R.ui.blocked() || !document.getElementById('info-panel').hidden)) this.release();
     }
     reset(view) {
-      this.yaw=view.yaw||0;
-      this.pitch=view.pitch||0;
+      this.yaw=this.yawTarget=this.appliedYaw=view.yaw||0;
+      this.pitch=this.pitchTarget=this.appliedPitch=view.pitch||0;
       this.turn=0;
       this.run=0;
       this.manual=Infinity;
-      this.bobAmp=0;
+      this.bobAmp=this.bobPhase=this.idlePhase=0;
+      this.eyeY=0; this.eyeV=0; this.blend=1;
       this.guest.object3D.rotation.set(0,this.yaw,0);
       this.update(0,true);
     }
@@ -472,12 +590,17 @@
         this.fromFov=lens?lens.fov:(first?FOV.third:FOV.first);
         const [low,high]=first?LOOK_RANGE.first:LOOK_RANGE.third;
         this.pitch=clamp(this.pitch+(first?-TILT:TILT),low,high);
-        this.blend=instant?1:0;
+        this.yawTarget=this.appliedYaw=this.yaw;
+        this.pitchTarget=this.appliedPitch=this.pitch;
+        this.blend=(instant||this.instantSwitch)?1:0;
       }
       this.first=first;
       this.turn=0;
       this.eyeY=feet.y;
+      this.eyeV=0;
       this.bobAmp=0;
+      this.bobPhase=0;
+      this.idlePhase=0;
       if(!first) {
         // The chase focus restarts at the guest (it is not updated in first person).
         this.focus.set(feet.x,0,feet.z);
@@ -491,13 +614,14 @@
       button.setAttribute('aria-pressed',String(first));
       button.querySelector('span').textContent=first?'First person':'Third person';
     }
-    // Vertical field of view. Portrait screens widen until the horizontal view
-    // reaches FOV.minWide, so phones still show the resort around the guest.
-    // Sprinting opens the view slightly, as a sense of speed.
+    // Vertical field of view. Portrait screens widen third person until the
+    // horizontal view reaches FOV.minWide, so phones still show the resort around
+    // the guest. Sprinting opens the view slightly in both perspectives: +4° in
+    // third person, and +3.5° in first person while running forward.
     fov(dt,snap) {
       const lens=this.cameraEl.getObject3D('camera');
       if(!lens) return;
-      let fov=FOV.first;
+      let fov=FOV.first+FOV.sprintFirst*this.run;
       if(!this.first) {
         const deg=T.MathUtils.degToRad, wide=Math.tan(deg(FOV.minWide)/2);
         fov=FOV.third;
@@ -515,7 +639,10 @@
     update(dt,snap=false,speed=0,vx=0,vz=0) {
       const feet=this.rig.object3D.position;
       const camera=this.camera;
-      this.run=snap?smooth(speed,1.9,3.6):this.run+(smooth(speed,1.9,3.6)-this.run)*(1-Math.exp(-3*dt));
+      // First person needs more speed before counting as running (walk 1.9, run 4.3);
+      // third person keeps its original sprint blend.
+      const targetRun=smooth(speed,...(this.first?[2.3,3.9]:[1.9,3.6]));
+      this.run=snap?targetRun:this.run+(targetRun-this.run)*(1-Math.exp(-3*dt));
       const blending=this.blend<1;
       if(snap) this.blend=1;
       else if(blending) this.blend=Math.min(1,this.blend+dt/SWITCH);
@@ -602,39 +729,76 @@
       camera.position.copy(lens).sub(feet);
       this.settle(this.shown);
     }
-    // First-person eye: fixed eye height above the smoothed feet, view-relative
-    // bob, and a level horizon (yaw and pitch only, never roll).
+    // First-person eye: spring-damped eye height above the feet, a small forward
+    // head offset, view-relative camera bob plus subtle idle breathing, and a level
+    // horizon (yaw and pitch only, never roll).
     view(dt,snap,speed) {
       const feet=this.rig.object3D.position, camera=this.camera;
       const walk=this.rig.components['resort-walk'];
       const grounded=walk?walk.grounded:true;
-      if(snap) this.eyeY=feet.y;
-      else {
-        const lag=(this.eyeY-feet.y)*Math.exp(-(grounded?EYE_RATE.ground:EYE_RATE.air)*dt);
-        this.eyeY=feet.y+clamp(lag,-EYE_LAG,EYE_LAG);
+      const impact=walk?.landing||0;
+      if(walk) walk.landing=0;
+      if(snap) {this.eyeY=feet.y; this.eyeV=0; this.bobAmp=0; this.idlePhase=0;}
+      else if(dt>0) {
+        // Critically damped spring, integrated in short substeps so it is stable at
+        // any frame rate: stair treads, step-downs and jumps ease in and settle.
+        const w=grounded?EYE_SPRING.ground:EYE_SPRING.air;
+        const n=Math.max(1,Math.ceil(dt/(1/120))), h=dt/n;
+        for(let i=0;i<n;i++) {
+          const err=this.eyeY-feet.y;
+          this.eyeV+=(-w*w*err-2*w*this.eyeV)*h;
+          this.eyeY+=this.eyeV*h;
+        }
+        // Landing adds a short downward impulse; the same spring recovers it.
+        if(impact>1.2) this.eyeV-=Math.min(EYE_KICK,impact*.55);
+        // Bound the lag so a long fall cannot leave the eye far from the body.
+        const lag=this.eyeY-feet.y;
+        if(lag>EYE_LAG.high) {this.eyeY=feet.y+EYE_LAG.high; if(this.eyeV>0) this.eyeV=0;}
+        else if(lag<EYE_LAG.low) {this.eyeY=feet.y+EYE_LAG.low; if(this.eyeV<0) this.eyeV=0;}
       }
       // Bob amplitude fades in with walking pace and grows toward a run; the phase
       // advances with distance travelled, so it never runs while blocked by a wall.
-      const wanted=this.bob && grounded ? smooth(speed,.25,1.4)*(BOB.walk+(BOB.run-BOB.walk)*this.run) : 0;
-      this.bobAmp=snap?wanted:this.bobAmp+(wanted-this.bobAmp)*(1-Math.exp(-6*dt));
-      this.bobPhase=(this.bobPhase+speed*dt/(BOB.step+(BOB.stepRun-BOB.step)*this.run)*Math.PI)%(Math.PI*2);
-      const rise=this.bobAmp*Math.cos(2*this.bobPhase), sway=this.bobAmp*BOB.sway*Math.sin(this.bobPhase);
+      const wanted=this.bob&&grounded?smooth(speed,.25,1.3)*(BOB.walk+(BOB.run-BOB.walk)*this.run):0;
+      if(!snap&&dt>0) {
+        const rate=wanted>this.bobAmp?6:9;
+        this.bobAmp+=(wanted-this.bobAmp)*(1-Math.exp(-rate*dt));
+        this.bobPhase=(this.bobPhase+speed*dt/(BOB.step+(BOB.stepRun-BOB.step)*this.run)*Math.PI)%(Math.PI*2);
+        this.idlePhase=(this.idlePhase+dt*Math.PI*2*IDLE.rate)%(Math.PI*2);
+      }
+      const idle=this.bob&&grounded?1-smooth(speed,.06,.45):0;
+      const rise=this.bobAmp*Math.cos(2*this.bobPhase)+idle*IDLE.rise*Math.sin(this.idlePhase);
+      const sway=this.bobAmp*BOB.sway*Math.sin(this.bobPhase)+idle*IDLE.sway*Math.sin(this.idlePhase);
+      const sin=Math.sin(this.yaw), cos=Math.cos(this.yaw);
       camera.rotation.set(this.pitch,this.yaw,0,'YXZ');
-      camera.position.set(sway*Math.cos(this.yaw),this.eyeY-feet.y+R.navigation.EYE_HEIGHT+rise,-sway*Math.sin(this.yaw));
+      // Forward is -Z of the yaw; sway runs along the right vector (cos, -sin).
+      camera.position.set(
+        -sin*EYE_FORWARD+cos*sway,
+        this.eyeY-feet.y+R.navigation.EYE_HEIGHT+rise,
+        -cos*EYE_FORWARD-sin*sway
+      );
     }
     // Apply the eased perspective switch on top of the pose just computed (rig space),
-    // and show the body only when the camera is clear of the guest's head.
+    // keep the blended lens on the starting side of any obstacle it would cross, and
+    // show the body only when the camera is clear of the guest's head.
     settle(shown) {
       const camera=this.camera;
       if(this.blend<1) {
         const t=smooth(this.blend,0,1);
         camera.position.lerpVectors(this.from,camera.position,t);
         camera.rotation.x=this.fromPitch+(camera.rotation.x-this.fromPitch)*t;
+        const feet=this.rig.object3D.position;
+        const fromW=this.fromWorld.copy(this.from).add(feet);
+        const toW=this.toWorld.copy(camera.position).add(feet);
+        const delta=this.blendDelta.copy(toW).sub(fromW), length=delta.length();
+        if(length>1e-4) {
+          const allowed=clearance(fromW,delta);
+          if(allowed<length) camera.position.lerpVectors(this.from,camera.position,allowed/length);
+        }
         const head=this.eye.set(0,R.navigation.EYE_HEIGHT,0);
-        shown=camera.position.distanceTo(head)>.9 && (this.first || shown);
+        shown=camera.position.distanceTo(head)>.9&&(this.first||shown);
       }
       this.guest.object3D.visible=shown;
-      if(this.first && this.locked) this.aim();
+      if(this.first&&this.locked) this.aim();
     }
   }
   R.player={GuestCamera,indexWorld,groundAt,headroom,clearance};

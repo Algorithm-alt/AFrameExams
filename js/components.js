@@ -666,7 +666,9 @@
       const hw = c * (this.data.width / 2) + s * (this.data.thickness / 2);
       const hd = s * (this.data.width / 2) + c * (this.data.thickness / 2);
       this.collider = { id: this.id, x: cx, z: cz, hw: hw, hd: hd, active: !this.openState, tag: 'door', y0: -1, y1: 3.4 };
-      // Once the doorway opens, keep the rotated leaf solid at its actual hinge.
+      // Once the doorway opens, keep the rotated leaf solid at its actual hinge:
+      // `touches` answers the collision predicate, `push` supplies a contact normal
+      // so the walk resolver slides around the open leaf instead of stopping dead.
       this.collider.touches = (x,z,radius) => {
         const angle=this.el.object3D.rotation.y;
         const dx=x-pos.x, dz=z-pos.z;
@@ -674,6 +676,17 @@
         const cs=Math.cos(angle), sn=Math.sin(angle);
         const along=Math.max(0,Math.min(this.data.width,dx*cs-dz*sn));
         return (dx-along*cs)**2+(dz+along*sn)**2 < (radius+.055)**2;
+      };
+      this.collider.push = (x,z,radius) => {
+        const angle=this.el.object3D.rotation.y;
+        const dx=x-pos.x, dz=z-pos.z;
+        if (Math.abs(dx)>this.data.width+radius || Math.abs(dz)>this.data.width+radius) return null;
+        const cs=Math.cos(angle), sn=Math.sin(angle);
+        const along=Math.max(0,Math.min(this.data.width,dx*cs-dz*sn));
+        const ox=dx-along*cs, oz=dz+along*sn, d=Math.hypot(ox,oz), limit=radius+.055;
+        if (d>=limit) return null;
+        if (d>1e-5) return {nx:ox/d,nz:oz/d,depth:limit-d};
+        return {nx:sn,nz:cs,depth:limit};   // centre on the leaf line: push perpendicular
       };
       R.navigation.addDynamicCollider(this.collider);
     },

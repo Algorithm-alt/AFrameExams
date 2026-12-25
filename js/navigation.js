@@ -12,6 +12,7 @@
 
   const PLAYER_RADIUS = 0.38;
   const EYE_HEIGHT = 1.64;
+  // Third-person speeds stay at their refined values; first person tunes its own below.
   const WALK_SPEED = 1.6;
   const SPRINT_SPEED = 4.0;
   const BOUNDS = { minX: -56, maxX: 56, minZ: -76, maxZ: 62.5 };
@@ -27,15 +28,31 @@
   // vertical extent. Colliders without one are ground-level (-1 to 3.4 m).
   const BODY = 1.8;
   const STEP = 0.45;   // highest rise the guest steps up (stairs are 0.2 m); also the snap-down limit
-  // First-person locomotion. Backpedalling and strafing are a little slower than
-  // walking forward, and running is forward (or forward-diagonal) only. Speed
-  // changes are linear accelerations in m/s²; braking and reversing are firmer.
-  const FIRST = { back: 0.72, side: 0.9, runShare: 0.35, accel: 10, brake: 14 };
+  // First-person locomotion (starting values, tuned from fixed-step measurements):
+  // walk 1.9 m/s, forward run 4.3 m/s, strafing 85% and backpedalling 70% of walk.
+  // Running needs mostly-forward input. Acceleration and braking are linear in m/s²;
+  // sharp direction changes use the turn rate and airborne control is reduced.
+  const FIRST = {
+    walk: 1.9, run: 4.3,
+    side: 0.85, back: 0.70, runShare: 0.35,
+    accel: 16, runAccel: 10, brake: 28, turn: 30, air: 0.4,
+  };
+  // Third person keeps its existing acceleration and braking rates.
   const THIRD = { accel: 13, brake: 22 };
-  // Corner assist: when the body only clips the edge of an obstacle by up to
-  // CORNER m, it eases sideways around the edge instead of stopping dead.
-  const CORNER = [0.06, 0.12, 0.18];
+  // Movement, gravity and contact resolution always run at this fixed step, so a
+  // given input timeline produces the same trajectory at any render frame rate.
+  const PHYS = { step: 1/120, maxSteps: 12, micro: 0.03, restitution: 1e-4 };
   const level = (c, y) => y < (c.y1 === undefined ? 3.4 : c.y1) && y + BODY > (c.y0 === undefined ? -1 : c.y0);
+
+  // True when a circle of radius r at (x, z) overlaps the collider. The closest
+  // point on the AABB gives rounded corners, which lets the body slide naturally
+  // around corners and posts while gaps narrower than the body stay blocked.
+  function overlaps(x, z, r, c) {
+    const px = x < c.x - c.hw ? c.x - c.hw : x > c.x + c.hw ? c.x + c.hw : x;
+    const pz = z < c.z - c.hd ? c.z - c.hd : z > c.z + c.hd ? c.z + c.hd : z;
+    const dx = x - px, dz = z - pz;
+    return dx * dx + dz * dz < r * r;
+  }
 
   function collides(x, z, r, y) {
     const radius = r === undefined ? PLAYER_RADIUS : r;
@@ -45,9 +62,7 @@
     for (let i = 0; i < staticColliders.length; i++) {
       const c = staticColliders[i];
       if (!c.active || !level(c, feet)) continue;
-      if (x > c.x - c.hw - radius && x < c.x + c.hw + radius && z > c.z - c.hd - radius && z < c.z + c.hd + radius) {
-        return true;
-      }
+      if (overlaps(x, z, radius, c)) return true;
     }
     for (const c of dynamicColliders.values()) {
       if (!level(c, feet)) continue;
@@ -55,11 +70,46 @@
         if (c.touches?.(x,z,radius)) return true;
         continue;
       }
-      if (x > c.x - c.hw - radius && x < c.x + c.hw + radius && z > c.z - c.hd - radius && z < c.z + c.hd + radius) {
-        return true;
-      }
+      if (overlaps(x, z, radius, c)) return true;
     }
     return false;
+  }
+
+  // Push a circle out of an axis-aligned collider. Returns false when clear;
+  // otherwise writes the unit contact normal and penetration depth into `out`.
+  const push = { nx: 0, nz: 0, depth: 0 };
+  function aabbPush(x, z, r, c, out) {
+    const minX = c.x - c.hw, maxX = c.x + c.hw, minZ = c.z - c.hd, maxZ = c.z + c.hd;
+    const px = x < minX ? minX : x > maxX ? maxX : x;
+    const pz = z < minZ ? minZ : z > maxZ ? maxZ : z;
+    const dx = x - px, dz = z - pz, d2 = dx * dx + dz * dz;
+    if (d2 >= r * r) return false;
+    if (d2 > 1e-12) {
+      const d = Math.sqrt(d2);
+      out.nx = dx / d; out.nz = dz / d; out.depth = r - d;
+      return true;
+    }
+    // Centre inside the box (normally prevented by micro-stepping): leave by the nearest face.
+    const left = x - minX, right = maxX - x, back = z - minZ, front = maxZ - z;
+    const m = Math.min(left, right, back, front);
+    if (m === left) { out.nx = -1; out.nz = 0; out.depth = left + r; }
+    else if (m === right) { out.nx = 1; out.nz = 0; out.depth = right + r; }
+    else if (m === back) { out.nx = 0; out.nz = -1; out.depth = back + r; }
+    else { out.nx = 0; out.nz = 1; out.depth = front + r; }
+    return true;
+  }
+  // Remove the velocity component heading into a contact normal.
+  function killNormal(w, nx, nz) {
+    const vn = w.vx * nx + w.vz * nz;
+    if (vn < 0) { w.vx -= vn * nx; w.vz -= vn * nz; }
+  }
+  // Predicate-only dynamic leaves and low ceilings/headroom at a candidate point.
+  function blockedAt(x, z, r, y) {
+    if (x - r < BOUNDS.minX || x + r > BOUNDS.maxX || z - r < BOUNDS.minZ || z + r > BOUNDS.maxZ) return true;
+    for (const c of dynamicColliders.values()) {
+      if (!c.active && !c.push && level(c, y) && c.touches?.(x, z, r)) return true;
+    }
+    return y + 1.86 >= R.player.headroom(x, z, y);
   }
 
   const tour = {
@@ -322,6 +372,9 @@
       this.vx=this.vy=this.vz=0;
       this.lean=0;
       this.grounded=true;
+      this.acc=0;
+      this.landing=0;
+      this.moved=0;
       this.camera.reset(view);
       this.camera.guest.components?.['guest-motion']?.move(0,0,0,true);
     },
@@ -334,74 +387,42 @@
       this.vy=3.05;
     },
 
-    // Corner assist for a blocked move along one axis (alongX: x, else z). Only for
-    // travel mostly along that axis: if a short sideways offset (CORNER) clears the
-    // obstacle, slide toward it at up to 80% of the travel speed and keep moving.
-    // Real walls, closed doors and gaps narrower than the body still stop the guest.
-    edge: function (free, p, alongX, step) {
-      const v=alongX?this.vx:this.vz, other=alongX?this.vz:this.vx;
-      if(Math.abs(v)<.3 || Math.abs(other)>Math.abs(v)*.5) return false;
-      const reach=Math.abs(v)*step*.8;
-      const ahead=v*step;
-      // Try the side the guest is already drifting toward first.
-      const sides=other<0?[-1,1]:[1,-1];
-      for(const d of CORNER) {
-        for(const side of sides) {
-          const ox=alongX?0:side*d, oz=alongX?side*d:0;
-          const fx=alongX?ahead:0, fz=alongX?0:ahead;
-          if(!free(p.x+ox,p.z+oz) || !free(p.x+ox+fx,p.z+oz+fz)) continue;
-          const m=Math.min(d,reach);
-          const mx=alongX?0:side*m, mz=alongX?side*m:0;
-          if(!free(p.x+mx,p.z+mz)) continue;
-          p.x+=mx; p.z+=mz;
-          return true;
-        }
-      }
-      return false;
-    },
-
     setVirtualInput: function (x, y) {
       this.virtual.x = Math.max(-1, Math.min(1, x || 0));
       this.virtual.y = Math.max(-1, Math.min(1, y || 0));
     },
 
-    tick: function (time, dtMs) {
-      this.camera.checkLock();
-      if (!this.data.enabled || R.ui.blocked()) return;
-      const p=this.el.object3D.position;
-      const cam=this.camera;
-      const k = this.keys;
-      const moveZ = (k.KeyW || k.ArrowUp ? 1 : 0) - (k.KeyS || k.ArrowDown ? 1 : 0) + this.virtual.y;
-      const moveX = (k.KeyD || k.ArrowRight ? 1 : 0) - (k.KeyA || k.ArrowLeft ? 1 : 0) + this.virtual.x;
-
-      const dt=Math.min(dtMs || 16,80)/1000;
+    // One fixed physics step: input → view-relative target velocity → acceleration
+    // → collision-resolved travel → gravity and floor following. Fixed stepping makes
+    // a given input timeline produce the same trajectory at any render frame rate.
+    stepPhysics: function (dt) {
+      const p=this.el.object3D.position, cam=this.camera, k=this.keys, v=this.virtual;
+      const moveZ=(k.KeyW||k.ArrowUp?1:0)-(k.KeyS||k.ArrowDown?1:0)+v.y;
+      const moveX=(k.KeyD||k.ArrowRight?1:0)-(k.KeyA||k.ArrowLeft?1:0)+v.x;
       const s=Math.sin(cam.yaw), c=Math.cos(cam.yaw);
-      let sprint=k.ShiftLeft || k.ShiftRight || Math.hypot(this.virtual.x,this.virtual.y)>.88;
+      let sprint=k.ShiftLeft||k.ShiftRight||Math.hypot(v.x,v.y)>.88;
       const input=Math.hypot(moveX,moveZ);
+      const first=cam.first;
       let pace=1;
-      if(cam.first && input>.01) {
+      if(first && input>.01) {
         const forward=moveZ/input;   // 1 = straight ahead, 0 = sideways, -1 = straight back
-        sprint=sprint && forward>FIRST.runShare;
-        pace=forward>=0 ? FIRST.side+(1-FIRST.side)*forward : FIRST.side+(FIRST.back-FIRST.side)*-forward;
+        sprint=sprint&&forward>FIRST.runShare;
+        pace=forward>=0?FIRST.side+(1-FIRST.side)*forward:FIRST.side+(FIRST.back-FIRST.side)*-forward;
       }
-      const scale=(sprint?this.data.sprintSpeed:this.data.speed)*pace/Math.max(1,input);
+      const base=first?(sprint?FIRST.run:FIRST.walk):(sprint?this.data.sprintSpeed:this.data.speed);
+      const scale=base*pace/Math.max(1,input);
       // Camera-relative input in world space; its length is the requested speed.
       const wx=(c*moveX-s*moveZ)*scale, wz=(-s*moveX-c*moveZ)*scale;
       const wanted=Math.hypot(wx,wz);
-      const body=cam.guest.object3D;
-      const heading=body.rotation.y;
+      const body=cam.guest.object3D, heading=body.rotation.y;
       let tx=wx, tz=wz, accelerate=wanted>.01;
-      if(cam.first) {
+      if(first) {
         // First person strafes directly; the hidden body keeps the view heading. While
         // it is still visible during the V transition it turns at the normal rate.
         const diff=wrap(cam.yaw-heading), limit=12*dt;
-        body.rotation.y=body.visible ? wrap(heading+Math.max(-limit,Math.min(limit,diff))) : cam.yaw;
-      }
-      else if(wanted>.01) {
-        // Third person: the guest turns toward the input with a bounded, eased turn
-        // rate and travels the way they face, so direction changes become short arcs
-        // with momentum. A reversal pivots first (speed eases off) instead of
-        // flipping on the spot or moonwalking.
+        body.rotation.y=body.visible?wrap(heading+Math.max(-limit,Math.min(limit,diff))):cam.yaw;
+      } else if(wanted>.01) {
+        // Third person: unchanged turn-toward-input model with a pivot on reversal.
         const now=Math.hypot(this.vx,this.vz);
         const diff=wrap(Math.atan2(-wx,-wz)-heading);
         const limit=(now<.6?12:9-2.5*smooth(now,1.6,4))*dt;
@@ -412,47 +433,121 @@
         tx=-Math.sin(body.rotation.y)*wanted*align;
         tz=-Math.cos(body.rotation.y)*wanted*align;
       }
-      const ax=tx-this.vx;
-      const az=tz-this.vz;
-      const rates=cam.first?FIRST:THIRD;
-      // First person: reversing against the current velocity brakes firmly too.
-      // (Third person already pivots and eases off before a reversal.)
-      const firm=!accelerate || (cam.first && tx*this.vx+tz*this.vz<0);
-      const approach=Math.min(1,dt*(firm?rates.brake:rates.accel)/(Math.hypot(ax,az)||1));
-      this.vx+=ax*approach;
-      this.vz+=az*approach;
-      const x=p.x,z=p.z;
-      // Small substeps keep narrow openings and step edges stable on slower devices.
-      const steps=Math.ceil(dt/.02), step=dt/steps;
-      // Collisions, floors and ceilings are all evaluated at the guest's own height,
-      // so the Lagoon Villa's two levels and its staircase never interfere.
-      const free=(x,z)=>!collides(x,z,undefined,p.y) && p.y+1.86<R.player.headroom(x,z,p.y);
-      for(let i=0;i<steps;i++) {
-        const nx=p.x+this.vx*step;
-        if(this.vx && free(nx,p.z)) p.x=nx;
-        else if(this.vx && !this.edge(free,p,true,step)) this.vx=0;
-        const nz=p.z+this.vz*step;   // after the x move, which a corner assist may have shifted
-        if(this.vz && free(p.x,nz)) p.z=nz;
-        else if(this.vz && !this.edge(free,p,false,step)) this.vz=0;
-        const floor=R.player.groundAt(p.x,p.z,p.y);
-        const wasGrounded=this.grounded;
-        this.vy-=10.5*step;
-        p.y+=this.vy*step;
-        // Walking down a stair step stays planted instead of hopping off each tread.
-        if(wasGrounded && this.vy<=0 && p.y>floor && p.y-floor<=STEP) p.y=floor;
-        this.grounded=p.y<=floor;
-        if(this.grounded) { p.y=floor; this.vy=0; }
-        else if(this.vy>0 && p.y+1.86>=R.player.headroom(p.x,p.z,p.y)) this.vy=0;
+      // Velocity approaches the target at a rate limit (linear acceleration in m/s²).
+      const ax=tx-this.vx, az=tz-this.vz, delta=Math.hypot(ax,az);
+      if(delta>1e-9) {
+        const now=Math.hypot(this.vx,this.vz);
+        let rate;
+        if(first) {
+          const dot=tx*this.vx+tz*this.vz, cos=now>.05&&wanted>.01?dot/(now*wanted):1;
+          if(wanted<=.01) rate=FIRST.brake;
+          else if(now>.05&&dot<0) rate=FIRST.brake;       // reversing against travel
+          else if(now>.05&&cos<.86) rate=FIRST.turn;      // sharp direction change
+          else if(wanted<now-.02) rate=FIRST.brake;       // slowing (for example run to walk)
+          else if(now<FIRST.walk-.01) rate=FIRST.accel;   // walking pace or breakaway
+          else rate=wanted>FIRST.walk+.05?FIRST.runAccel:FIRST.accel;
+          if(!this.grounded) rate*=FIRST.air;
+        } else {
+          // Third person keeps its existing acceleration/braking rules.
+          const firm=!accelerate||(tx*this.vx+tz*this.vz<0);
+          rate=firm?THIRD.brake:THIRD.accel;
+        }
+        const step=rate*dt;
+        if(delta<=step) {this.vx=tx; this.vz=tz;}
+        else {this.vx+=ax*step/delta; this.vz+=az*step/delta;}
       }
-      const distance=Math.hypot(p.x-x,p.z-z), speed=distance/dt;
-      // A subtle lean into turns (about the guest's own forward axis), scaled by
-      // the real centripetal acceleration and capped at ~5 degrees.
+      // Horizontal travel in micro-steps, pushing out of obstacles with true contact
+      // normals. The remaining velocity slides along each surface; corners are rounded
+      // by the body circle, while gaps narrower than the body still block it.
+      const radius=PLAYER_RADIUS;
+      const micro=Math.max(1,Math.ceil(Math.hypot(this.vx,this.vz)*dt/PHYS.micro));
+      const mdt=dt/micro;
+      for(let m=0;m<micro;m++) {
+        const prevX=p.x, prevZ=p.z;
+        p.x+=this.vx*mdt; p.z+=this.vz*mdt;
+        for(let iter=0;iter<4;iter++) {
+          let moved=false;
+          if(p.x-radius<BOUNDS.minX) {p.x=BOUNDS.minX+radius; if(this.vx<0) this.vx=0; moved=true;}
+          else if(p.x+radius>BOUNDS.maxX) {p.x=BOUNDS.maxX-radius; if(this.vx>0) this.vx=0; moved=true;}
+          if(p.z-radius<BOUNDS.minZ) {p.z=BOUNDS.minZ+radius; if(this.vz<0) this.vz=0; moved=true;}
+          else if(p.z+radius>BOUNDS.maxZ) {p.z=BOUNDS.maxZ-radius; if(this.vz>0) this.vz=0; moved=true;}
+          for(let i=0;i<staticColliders.length;i++) {
+            const col=staticColliders[i];
+            if(!col.active||!level(col,p.y)) continue;
+            if(aabbPush(p.x,p.z,radius,col,push)) {
+              p.x+=push.nx*(push.depth+PHYS.restitution); p.z+=push.nz*(push.depth+PHYS.restitution);
+              killNormal(this,push.nx,push.nz); moved=true;
+            }
+          }
+          for(const col of dynamicColliders.values()) {
+            if(!level(col,p.y)) continue;
+            if(!col.active) {
+              if(col.push) {
+                const r=col.push(p.x,p.z,radius);
+                if(r) {
+                  p.x+=r.nx*(r.depth+PHYS.restitution); p.z+=r.nz*(r.depth+PHYS.restitution);
+                  killNormal(this,r.nx,r.nz); moved=true;
+                }
+              }
+              continue;
+            }
+            if(aabbPush(p.x,p.z,radius,col,push)) {
+              p.x+=push.nx*(push.depth+PHYS.restitution); p.z+=push.nz*(push.depth+PHYS.restitution);
+              killNormal(this,push.nx,push.nz); moved=true;
+            }
+          }
+          if(!moved) break;
+        }
+        // Predicate-only door leaves (no push function) and low ceilings/lintels:
+        // keep the move on whichever axis stays clear, otherwise stop.
+        if(blockedAt(p.x,p.z,radius,p.y)) {
+          const keepX=p.x!==prevX&&!blockedAt(prevX,p.z,radius,p.y);
+          const keepZ=p.z!==prevZ&&!blockedAt(p.x,prevZ,radius,p.y);
+          if(keepX) {p.x=prevX; if(this.vx) this.vx=0;}
+          else if(keepZ) {p.z=prevZ; if(this.vz) this.vz=0;}
+          else if(p.x!==prevX||p.z!==prevZ) {p.x=prevX; p.z=prevZ; this.vx=0; this.vz=0;}
+        }
+      }
+      // Vertical: gravity, stair snap-down, landing impact and ceilings.
+      const floor=R.player.groundAt(p.x,p.z,p.y);
+      const wasGrounded=this.grounded;
+      this.vy-=10.5*dt;
+      p.y+=this.vy*dt;
+      // Walking down a stair step stays planted instead of hopping off each tread.
+      if(wasGrounded&&this.vy<=0&&p.y>floor&&p.y-floor<=STEP) p.y=floor;
+      this.grounded=p.y<=floor;
+      if(this.grounded) {
+        if(!wasGrounded&&this.vy<-1.2) this.landing=Math.max(this.landing,-this.vy);
+        p.y=floor; this.vy=0;
+      } else if(this.vy>0&&p.y+1.86>=R.player.headroom(p.x,p.z,p.y)) this.vy=0;
+    },
+
+    tick: function (time, dtMs) {
+      this.camera.checkLock();
+      if (!this.data.enabled || R.ui.blocked()) return;
+      const dt=Math.max(0,Math.min(dtMs||16,80))/1000;
+      if (!dt) return;
+      const p=this.el.object3D.position, cam=this.camera, body=cam.guest.object3D;
+      cam.smoothLook(dt);
+      this.landing=0; this.moved=0;
+      const heading=body.rotation.y;
+      this.acc+=dt;
+      let steps=0;
+      while(this.acc>=PHYS.step && steps<PHYS.maxSteps) {
+        const x=p.x, z=p.z;
+        this.stepPhysics(PHYS.step);
+        this.moved+=Math.hypot(p.x-x,p.z-z);
+        this.acc-=PHYS.step; steps++;
+      }
+      if(steps===PHYS.maxSteps) this.acc=0;   // drop unused time after a long stall
+      const speed=Math.hypot(this.vx,this.vz);
+      // A subtle lean into turns (third person only), capped at ~5 degrees.
       const lean=cam.first?0:Math.max(-.09,Math.min(.09,.7*speed*wrap(body.rotation.y-heading)/dt/9.8));
       this.lean+=(lean-this.lean)*(1-Math.exp(-8*dt));
       body.rotation.z=this.lean;
-      cam.guest.components['guest-motion']?.move(dt,distance,speed);
-      // Accepted travel speed and velocity drive the chase camera's realignment.
-      cam.update(dt,false,speed,(p.x-x)/dt,(p.z-z)/dt);
+      // Accepted travel drives the walk/run animation phase; velocity drives its blend.
+      cam.guest.components['guest-motion']?.move(dt,this.moved,speed);
+      cam.update(dt,false,speed,this.vx,this.vz);
       R.interactions.updateNearby(time,cam);
     },
 

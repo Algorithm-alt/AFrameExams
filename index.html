@@ -8,14 +8,14 @@
   <link rel="icon" href="assets/images/haven.svg">
   <link rel="preload" href="assets/images/retreat.jpg" as="image">
   <!-- Build version: bump ?v= on each release; js/main.js reuses its own ?v= for the 3D engine scripts. -->
-  <link rel="stylesheet" href="css/style.css?v=4.4.0">
-  <link rel="stylesheet" href="css/resort.css?v=4.4.0">
-  <link rel="stylesheet" href="css/responsive.css?v=4.4.0">
-  <script defer src="js/config.js?v=4.4.0"></script>
-  <script defer src="js/facilities.js?v=4.4.0"></script>
-  <script defer src="js/inquiry.js?v=4.4.0"></script>
-  <script defer src="js/ui.js?v=4.4.0"></script>
-  <script defer src="js/main.js?v=4.4.0"></script>
+  <link rel="stylesheet" href="css/style.css?v=4.5.0">
+  <link rel="stylesheet" href="css/resort.css?v=4.5.0">
+  <link rel="stylesheet" href="css/responsive.css?v=4.5.0">
+  <script defer src="js/config.js?v=4.5.0"></script>
+  <script defer src="js/facilities.js?v=4.5.0"></script>
+  <script defer src="js/inquiry.js?v=4.5.0"></script>
+  <script defer src="js/ui.js?v=4.5.0"></script>
+  <script defer src="js/main.js?v=4.5.0"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -262,8 +262,15 @@
     <button class="circle dismiss" aria-label="Close guide"><svg><use href="#close"/></svg></button>
     <div class="eyebrow">Tour guide</div><h2 id="guide-title">Find your way</h2>
     <dl>
-      <dt>View</dt><dd>Click open scenery for free mouse look (Esc releases the cursor), or drag or swipe the scene to look around. The camera settles behind the guest as you travel. Scroll to zoom in third person. Press V or tap the eye to switch views. In first person with mouse look, a centre dot marks what you face: click to select it.</dd>
-      <dt>Comfort</dt><dd><label class="setting"><input type="checkbox" id="camera-bob"> Gentle camera bob while walking in first person</label></dd>
+      <dt>View</dt><dd>Click open scenery for free mouse look (Esc releases the cursor), or drag or swipe the scene to look around. In first person a centre dot always marks where you are looking: it turns gold when an interactive target is under it during mouse look, and a click selects it. The camera settles behind the guest as you travel in third person. Scroll to zoom in third person. Press V or tap the eye to switch views.</dd>
+      <dt>Comfort</dt><dd><div class="comfort">
+        <label class="setting"><input type="checkbox" id="camera-bob"> Gentle walking and running bob, plus idle sway in first person</label>
+        <label class="setting"><span>Look sensitivity</span><input type="range" id="look-sensitivity" min="0.5" max="2" step="0.1" value="1" aria-describedby="look-sensitivity-value"><output id="look-sensitivity-value" for="look-sensitivity">1.0×</output></label>
+        <label class="setting"><span>First-person look smoothing</span><select id="look-smoothing"><option value="off">Off (direct)</option><option value="light">Light</option><option value="standard">Standard</option></select></label>
+        <label class="setting"><input type="checkbox" id="camera-instant"> Instant perspective switch (no blend)</label>
+        <button type="button" id="comfort-reset" class="text-link">Reset comfort settings</button>
+        <small>Defaults follow your device's reduced-motion setting. Changes are saved in this browser.</small>
+      </div></dd>
       <dt>Move</dt><dd>Walk with WASD or the arrows. Hold Shift to run. Space makes a short jump with enough headroom. On touch screens, drag the joystick to walk or push it to the edge to run.</dd>
       <dt>Discover</dt><dd>Face a nearby door, board, gold marker or bell and press E or tap the action button. You can also select objects directly.</dd>
       <dt>Travel</dt><dd>Use the bottom menu to jump to a facility. Select the clock to change the lighting.</dd>

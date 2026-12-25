@@ -700,7 +700,8 @@ async function run(browser) {
     let sim=0, last=rig.sceneEl.time;
     (function sample(){
       const dt=Math.min(80,rig.sceneEl.time-last); sim+=dt; last=rig.sceneEl.time;
-      if(turn) cam.look(turn*dt,0,1);
+      // The last frame's turn is clipped so the total look rotation is exactly turn * ms.
+      if(turn) cam.look(turn*Math.max(0,dt-Math.max(0,sim-ms)),0,1);
       lens.updateWorldMatrix(true,false);
       lens.getWorldPosition(at); lens.getWorldDirection(dir);
       const p=rig.object3D.position;
@@ -806,7 +807,7 @@ async function run(browser) {
   const around=(await fp([],500,Math.PI/500)).at(-1);
   const inDoor=(await fp(['KeyW'],3000)).at(-1);
   console.log('First-person doorway:',{out:r3(outDoor.z),turned:r3(around.yaw),back:r3(inDoor.z)});
-  assert(outDoor.z>-58.5 && inDoor.z<-60.7 && Math.abs(inDoor.y-.31)<.001,'First-person walk through the villa doorway and back');
+  assert(Math.abs(around.yaw)<.02 && outDoor.z>-58.5 && inDoor.z<-60.7 && Math.abs(inDoor.y-.31)<.001,'First-person walk through the villa doorway and back');
   // Switching while moving keeps momentum both ways; the body reappears in third person.
   await place(-5,48,0); await still();
   await fp(['KeyW'],600);
