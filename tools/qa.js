@@ -3,7 +3,7 @@ const puppeteer = require('puppeteer-core');
 const assert = require('node:assert/strict');
 const path = require('node:path');
 const capture = process.argv.includes('--capture');
-const url = process.env.QA_URL || 'http://localhost/AFrameExams/';
+const url = process.env.QA_URL || 'http://localhost/Examination/';
 const sleep = ms => new Promise(resolve => setTimeout(resolve,ms));
 
 async function run(browser) {
@@ -123,6 +123,16 @@ async function run(browser) {
   assert.equal(await page.$eval('#current-slide',el=>el.textContent),String(beforeSlide%3+1).padStart(2,'0'));
   await click('#prev');
   assert.equal(await page.$eval('#current-slide',el=>el.textContent),String(beforeSlide).padStart(2,'0'));
+  // Reduced motion stops autoplay live (the crossfade is off too) and leaving it resumes autoplay.
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]);
+  const slideReduce=await page.$eval('.slides img',el=>getComputedStyle(el).transitionDuration);
+  await sleep(3600);
+  const heldSlide=Number(await page.$eval('#current-slide',el=>el.textContent));
+  assert(heldSlide===beforeSlide && slideReduce==='0s','Reduced motion stops the slideshow autoplay and crossfade');
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'no-preference'}]);
+  await page.waitForFunction(n=>Number(document.querySelector('#current-slide').textContent)===n,{timeout:5000},beforeSlide%3+1);
+  assert.equal(await page.$eval('.slides img',el=>getComputedStyle(el).transitionDuration),'1.2s','Slideshow crossfade returns with normal motion');
+  console.log('Slideshow autoplay follows the reduced-motion preference OK');
   await click('header [data-help]');
   await click('#help-modal .dismiss');
   await click('#enter-tour');
@@ -303,7 +313,9 @@ async function run(browser) {
   assert(stopped.z>=16.705 && stopped.animation==='Idle' && stopped.speed===0,'Wall collision and idle');
   await page.keyboard.press('v'); await switched(); await frame();
   const first=await controller();
-  assert(first.firstPerson && !first.visible && Math.abs(first.camera[1]-first.y-1.64)<.001);
+  // The eye sits at 1.64 m above the feet with optional bob/idle breathing;
+  // allow a few millimetres for the idle sway envelope in these stationary checks.
+  assert(first.firstPerson && !first.visible && Math.abs(first.camera[1]-first.y-1.64)<.006);
   assert.deepEqual([first.x,first.y,first.z],[stopped.x,stopped.y,stopped.z]);
   await page.keyboard.press('v'); await switched(); await frame();
   const third=await controller();
@@ -730,15 +742,15 @@ async function run(browser) {
     direction:r3(startDir.reduce((a,v,i)=>a+v*lastFirst.d[i],0)),eye:r3(lastFirst.cy-lastFirst.y),fov:r3(lastFirst.fov),visible:lastFirst.visible,
     moved:r3(Math.hypot(lastFirst.x+5,lastFirst.z-48))};
   console.log('Switch to first person (stationary):',switchFirst);
-  assert(lastFirst.first && !lastFirst.visible && Math.abs(switchFirst.eye-1.64)<.001 && Math.abs(lastFirst.fov-70)<.01,'First-person eye, lens and hidden body');
+  assert(lastFirst.first && !lastFirst.visible && Math.abs(switchFirst.eye-1.64)<.006 && Math.abs(lastFirst.fov-70)<.01,'First-person eye, lens and hidden body');
   assert(switchFirst.direction>.9999 && switchFirst.moved===0,'Switching keeps the guest position and view direction');
   assert(switchFirst.eased>=2 && switchFirst.maxHop<boom*.75,'Perspective switch eases instead of cutting');
   // Movement relative to the view: forward, back, left, right, run, and run backwards
   // (refused: backpedalling stays at its walking pace). yaw 0 looks along -z.
   const moves={};
   for(const [label,keys,dir,speed] of [
-    ['W',['KeyW'],[0,-1],1.6],['S',['KeyS'],[0,1],1.152],['A',['KeyA'],[-1,0],1.44],['D',['KeyD'],[1,0],1.44],
-    ['Shift+W',['KeyW','ShiftLeft'],[0,-1],4],['Shift+S',['KeyS','ShiftLeft'],[0,1],1.152],
+    ['W',['KeyW'],[0,-1],1.9],['S',['KeyS'],[0,1],1.33],['A',['KeyA'],[-1,0],1.615],['D',['KeyD'],[1,0],1.615],
+    ['Shift+W',['KeyW','ShiftLeft'],[0,-1],4.3],['Shift+S',['KeyS','ShiftLeft'],[0,1],1.33],
   ]) {
     await place(-5,48,0); await still();
     const s=await fp(keys,1300);
@@ -746,12 +758,12 @@ async function run(browser) {
     const half=s.slice(Math.floor(s.length/2));
     moves[label]={speed:r3(b.speed),along:r3(((b.x-a.x)*dir[0]+(b.z-a.z)*dir[1])/travel),
       rampMs:Math.round(s.find(p=>p.speed>=.9*speed)?.t??Infinity),bob:r3(range(half,'eye')),roll:Math.max(...s.map(p=>Math.abs(p.roll)))};
-    assert(Math.abs(b.speed-speed)<.01 && moves[label].along>.999,`First-person ${label} moves relative to the view: ${JSON.stringify(moves[label])}`);
-    assert(moves[label].rampMs>60 && moves[label].rampMs<700,`First-person ${label} accelerates smoothly`);
+    assert(Math.abs(b.speed-speed)<.015 && moves[label].along>.999,`First-person ${label} moves relative to the view: ${JSON.stringify(moves[label])}`);
+    assert(moves[label].rampMs>55 && moves[label].rampMs<700,`First-person ${label} accelerates smoothly`);
     assert(moves[label].roll===0,`First-person ${label} keeps the horizon level`);
   }
   console.log('First-person movement:',moves);
-  assert(moves.W.bob>.008 && moves.W.bob<.035 && moves['Shift+W'].bob>moves.W.bob && moves['Shift+W'].bob<.06,'Subtle walking and running camera bob');
+  assert(moves.W.bob>.008 && moves.W.bob<.04 && moves['Shift+W'].bob>moves.W.bob*1.5 && moves['Shift+W'].bob<.07,'Subtle walking and running camera bob');
   // Deceleration: a short, smooth stop, then the eye settles exactly at eye height.
   await place(-5,48,0); await still();
   await fp(['KeyW'],900);
@@ -805,26 +817,271 @@ async function run(browser) {
   await place(-29.5,-62.5,Math.PI); await still();
   const outDoor=(await fp(['KeyW'],3000)).at(-1);
   const around=(await fp([],500,Math.PI/500)).at(-1);
+  // The look filter (Light) trails a moving turn by a few frames, so let the
+  // captured turn settle before sampling the heading and walking back in.
+  await page.waitForFunction(()=>{const c=document.querySelector('#camera-rig').components['resort-walk'].camera;return Math.abs(c.yaw-c.yawTarget)<.01;},{timeout:3000});
+  const turnedYaw=await page.evaluate(()=>document.querySelector('#camera-rig').components['resort-walk'].camera.yaw);
   const inDoor=(await fp(['KeyW'],3000)).at(-1);
-  console.log('First-person doorway:',{out:r3(outDoor.z),turned:r3(around.yaw),back:r3(inDoor.z)});
-  assert(Math.abs(around.yaw)<.02 && outDoor.z>-58.5 && inDoor.z<-60.7 && Math.abs(inDoor.y-.31)<.001,'First-person walk through the villa doorway and back');
-  // Switching while moving keeps momentum both ways; the body reappears in third person.
-  await place(-5,48,0); await still();
-  await fp(['KeyW'],600);
-  // W stays held across each switch (fp releases it after sampling).
-  const holdW=()=>page.evaluate(()=>{document.querySelector('#camera-rig').components['resort-walk'].keys.KeyW=true;});
-  await holdW(); await page.keyboard.press('v');
-  const toThird=await fp(['KeyW'],700);
-  await holdW(); await page.keyboard.press('v');
-  const backFirst=await fp(['KeyW'],700);
-  const movingSwitch={thirdSpeedMin:r3(Math.min(...toThird.map(p=>p.speed))),thirdVisible:toThird.at(-1).visible,thirdFirst:toThird.at(-1).first,
-    firstSpeedMin:r3(Math.min(...backFirst.map(p=>p.speed))),firstVisible:backFirst.at(-1).visible};
+  console.log('First-person doorway:',{out:r3(outDoor.z),turned:r3(around.yaw),settled:r3(turnedYaw),back:r3(inDoor.z)});
+  assert(Math.abs(turnedYaw)<.02 && outDoor.z>-58.5 && inDoor.z<-60.7 && Math.abs(inDoor.y-.31)<.001,'First-person walk through the villa doorway and back');
+  // Switching while moving keeps momentum both ways; the body reappears in third
+  // person. W is held and V is dispatched inside the page so round-trip latency
+  // cannot let the guest brake between samples.
+  const moving=await page.evaluate(()=>new Promise(resolve=>{
+    const rig=document.getElementById('camera-rig'), w=rig.components['resort-walk'], cam=w.camera, p=rig.object3D.position;
+    for(const k in w.keys) w.keys[k]=false;
+    Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0},false);
+    cam.setFirst(true,true);
+    const pressV=()=>window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyV',key:'v',bubbles:true}));
+    const rec=t=>({t,speed:Math.hypot(w.vx,w.vz),x:p.x,z:p.z,first:cam.first,blend:cam.blend,visible:cam.guest.object3D.visible});
+    const toThird=[], backFirst=[];
+    let t0=rig.sceneEl.time, t1=null, t2=null;
+    w.keys.KeyW=true;
+    (function frame(){
+      const t=rig.sceneEl.time-t0;
+      if(t1===null) {
+        if(Math.hypot(w.vx,w.vz)>=1.85) {pressV(); t1=t;}
+      } else if(t2===null) {
+        toThird.push(rec(t));
+        if(t-t1>750 && !cam.first && cam.blend>=1) {pressV(); t2=t; backFirst.push(rec(t));}
+      } else {
+        backFirst.push(rec(t));
+        if(t-t2>750 && cam.first && cam.blend>=1) {w.keys.KeyW=false; return resolve({toThird,backFirst,timeout:false});}
+      }
+      if(t>6000) {w.keys.KeyW=false; return resolve({toThird,backFirst,timeout:true});}
+      requestAnimationFrame(frame);
+    })();
+  }));
+  const movingSwitch={timeout:moving.timeout,frames:[moving.toThird.length,moving.backFirst.length],
+    thirdSpeedMin:r3(Math.min(...moving.toThird.map(p=>p.speed))),thirdVisible:moving.toThird.at(-1).visible,
+    thirdFirst:moving.toThird.at(-1).first,thirdBlend:moving.toThird.filter(p=>p.blend>0&&p.blend<1).length,
+    firstSpeedMin:r3(Math.min(...moving.backFirst.map(p=>p.speed))),firstVisible:moving.backFirst.at(-1).visible,
+    firstFirst:moving.backFirst.at(-1).first,firstBlend:moving.backFirst.filter(p=>p.blend>0&&p.blend<1).length,
+    travel:r3(moving.toThird[0].z-moving.backFirst.at(-1).z),
+    noBack:moving.toThird.concat(moving.backFirst).every((p,i,a)=>i===0||p.z<=a[i-1].z+.01)};
   console.log('Switching while moving:',movingSwitch);
-  assert(!movingSwitch.thirdFirst && movingSwitch.thirdVisible && movingSwitch.thirdSpeedMin>1.5,'Moving switch to third person');
-  assert(backFirst.at(-1).first && !movingSwitch.firstVisible && movingSwitch.firstSpeedMin>1.5,'Moving switch to first person');
+  assert(!movingSwitch.timeout && !movingSwitch.thirdFirst && movingSwitch.thirdVisible && movingSwitch.thirdSpeedMin>1.5 && movingSwitch.thirdBlend>=2,'Moving switch to third person keeps momentum and eases');
+  assert(movingSwitch.firstFirst && !movingSwitch.firstVisible && movingSwitch.firstSpeedMin>1.5 && movingSwitch.firstBlend>=2,'Moving switch to first person keeps momentum and eases');
+  assert(movingSwitch.noBack && movingSwitch.travel>2.2,'Switching while moving keeps travelling forward');
   await still();
-  // Interactions in first person. Mouse look shows a centre reticle; a click selects
-  // what it rests on (every facility marker, and the villa door). E still works.
+  // Deterministic fixed-step checks (120 Hz, no render timing): speeds, braking,
+  // reversal, bob/FOV, landing dip, stair smoothing, look smoothing, synthetic
+  // collision sliding and gaps, and the eased perspective switch.
+  const det=await page.evaluate(H=>{
+    const R=Resort, nav=R.navigation, rig=document.getElementById('camera-rig');
+    const walk=rig.components['resort-walk'], cam=walk.camera, p=rig.object3D.position, lens=rig.sceneEl.camera;
+    const r3=v=>+Number(v).toFixed(3), res={};
+    function prep(o){
+      for(const k in walk.keys) walk.keys[k]=false;
+      nav.applyView({x:o.x??-5,z:o.z??48,yaw:o.yaw??0,pitch:o.pitch??0},false);
+      cam.setFirst(o.first??true,true);
+      cam.setBob(o.bob??true,false); cam.setSmoothing(o.smoothing??'light',false);
+      cam.instantSwitch=o.instant??false; cam.setSensitivity(1,false);
+      cam.setEffects(o.effects??true,false);
+      cam.update(0,true);
+    }
+    function pose(){
+      lens.updateWorldMatrix(true,false);
+      const wp=new THREE.Vector3(), dir=new THREE.Vector3();
+      lens.getWorldPosition(wp); lens.getWorldDirection(dir);
+      return {cx:wp.x,cy:wp.y,cz:wp.z,dx:dir.x,dy:dir.y,dz:dir.z};
+    }
+    function sim(keys,ms){
+      const n=Math.round(ms/1000/H); for(const k of keys) walk.keys[k]=true;
+      const s=[];
+      for(let i=0;i<n;i++){
+        walk.stepPhysics(H);
+        const speed=Math.hypot(walk.vx,walk.vz);
+        cam.smoothLook(H); cam.update(H,false,speed,walk.vx,walk.vz);
+        const q=pose();
+        s.push({t:(i+1)*H*1000,x:p.x,y:p.y,z:p.z,v:speed,vx:walk.vx,vz:walk.vz,...q,
+          eyeAbove:q.cy-p.y,fov:lens.fov,vis:cam.guest.object3D.visible,blend:cam.blend,dip:cam.dipY,distance:cam.distance});
+      }
+      for(const k of keys) walk.keys[k]=false;
+      return s;
+    }
+    prep({}); let s=sim(['KeyW'],900);
+    res.walk={v:r3(s.at(-1).v),t90:r3(s.find(q=>q.v>=.9*1.9)?.t)};
+    for(let i=0;i<120;i++){walk.stepPhysics(H); if(!walk.vx&&!walk.vz){res.walk.stopMs=r3((i+1)*H*1000); break;}}
+    prep({}); s=sim(['KeyW','ShiftLeft'],1600);
+    res.run={v:r3(s.at(-1).v),t90:r3(s.find(q=>q.v>=.9*4.3)?.t),leaveWalk:r3(s.find(q=>q.v>1.9001)?.t)};
+    for(const [keys,label] of [[['KeyS'],'S'],[['KeyD'],'D'],[['KeyS','ShiftLeft'],'shiftS'],[['KeyD','ShiftLeft'],'shiftD'],[['KeyW','KeyD'],'WD'],[['KeyS','KeyD'],'SD']]){
+      prep({}); res['v_'+label]=r3(sim(keys,1600).at(-1).v);
+    }
+    // Reversal and a 90-degree direction change.
+    prep({}); sim(['KeyW'],1100); walk.keys.KeyW=false; walk.keys.KeyS=true;
+    let rev=null; for(let i=0;i<240;i++){walk.stepPhysics(H); const v=Math.hypot(walk.vx,walk.vz); cam.update(H,false,v,walk.vx,walk.vz); if(rev===null&&walk.vz>=.9*1.33) rev=(i+1)*H*1000;} walk.keys.KeyS=false;
+    res.reverseT90=r3(rev);
+    prep({}); sim(['KeyW'],1100); walk.keys.KeyW=false; walk.keys.KeyD=true;
+    let dch=null; for(let i=0;i<240;i++){walk.stepPhysics(H); const v=Math.hypot(walk.vx,walk.vz); cam.update(H,false,v,walk.vx,walk.vz); if(dch===null&&walk.vx>=.9*1.615&&Math.abs(walk.vz)<.12) dch=(i+1)*H*1000;} walk.keys.KeyD=false;
+    res.dirT90=r3(dch);
+    // Bob, idle sway and sprint FOV (only while running forward).
+    prep({}); s=sim(['KeyW'],1500); let q=s.slice(s.length/2);
+    res.bobWalk={y:r3(Math.max(...q.map(a=>a.cy))-Math.min(...q.map(a=>a.cy))),x:r3(Math.max(...q.map(a=>a.cx))-Math.min(...q.map(a=>a.cx)))};
+    prep({}); s=sim(['KeyW','ShiftLeft'],1800); q=s.slice(s.length/2);
+    res.bobRun={y:r3(Math.max(...q.map(a=>a.cy))-Math.min(...q.map(a=>a.cy))),x:r3(Math.max(...q.map(a=>a.cx))-Math.min(...q.map(a=>a.cx))),fovEnd:r3(s.at(-1).fov)};
+    prep({bob:false}); s=sim(['KeyW'],1000); q=s.slice(s.length/2);
+    res.bobOff={y:r3(Math.max(...q.map(a=>a.cy))-Math.min(...q.map(a=>a.cy)))};
+    prep({}); s=sim([],3000);
+    res.idle={y:r3(Math.max(...s.map(a=>a.cy))-Math.min(...s.map(a=>a.cy))),x:r3(Math.max(...s.map(a=>a.cx))-Math.min(...s.map(a=>a.cx)))};
+    prep({bob:false}); s=sim(['KeyS','ShiftLeft'],1400); res.fovBackRun=r3(s.at(-1).fov);
+    // Jump: separate landing dip relative to the resting eye, and bounded air lag.
+    prep({bob:false}); const floor0=p.y; walk.jump(); s=sim([],1600);
+    let dip=0, dipAt=0; for(const a of s){const off=a.cy-(floor0+1.64); if(off<dip){dip=off;dipAt=a.t;}}
+    const rec=s.find(a=>a.t>dipAt&&a.cy-(floor0+1.64)>=dip*.1)?.t;
+    res.landing={dipCm:r3(dip*100),dipAt:r3(dipAt),recoverMs:r3(rec-dipAt),apexFeet:r3(Math.max(...s.map(a=>a.y))-floor0),
+      lagMin:r3(Math.min(...s.map(a=>a.cy-a.y-1.64))),lagMax:r3(Math.max(...s.map(a=>a.cy-a.y-1.64))),endAbove:r3(s.at(-1).eyeAbove)};
+    // Camera effects off (the reduced-motion default): no sprint widening in either
+    // perspective, no third-person sprint pull-back and no landing dip, while run
+    // speed, the jump arc, the eye spring and the resting eye height are unchanged.
+    const jumpOn=s;
+    prep({bob:false,effects:false}); walk.jump(); s=sim([],1600);
+    let feetDiff=0; for(let i=0;i<s.length;i++) feetDiff=Math.max(feetDiff,Math.abs(s[i].y-jumpOn[i].y));
+    const fxLanding={dipMinCm:r3(Math.min(...s.map(a=>a.dip))*100),onDipMinCm:r3(Math.min(...jumpOn.map(a=>a.dip))*100),feetDiff:r3(feetDiff),
+      apexFeet:r3(Math.max(...s.map(a=>a.y))-floor0),lagMin:r3(Math.min(...s.map(a=>a.cy-a.y-1.64))),lagMax:r3(Math.max(...s.map(a=>a.cy-a.y-1.64))),endAbove:r3(s.at(-1).eyeAbove)};
+    prep({bob:false,effects:false}); s=sim(['KeyW','ShiftLeft'],1800);
+    const fxFirst={fov:r3(s.at(-1).fov),fovMax:r3(Math.max(...s.map(a=>a.fov))),v:r3(s.at(-1).v)};
+    const zoom0=cam.zoom; cam.zoom=4;
+    prep({first:false}); s=sim(['KeyW','ShiftLeft'],2000);
+    const fxThirdOn={fov:r3(s.at(-1).fov),distance:r3(s.at(-1).distance),v:r3(s.at(-1).v)};
+    prep({first:false,effects:false}); s=sim(['KeyW','ShiftLeft'],2000);
+    const fxThirdOff={fov:r3(s.at(-1).fov),fovMax:r3(Math.max(...s.map(a=>a.fov))),distance:r3(s.at(-1).distance),distanceMax:r3(Math.max(...s.map(a=>a.distance))),v:r3(s.at(-1).v)};
+    cam.zoom=zoom0;
+    res.effectsOff={first:fxFirst,thirdOn:fxThirdOn,thirdOff:fxThirdOff,landing:fxLanding};
+    // Stairs: the eye eases over each 0.2 m tread while the feet step.
+    prep({x:-41.65,z:-68.6,yaw:Math.PI,bob:false}); s=sim(['KeyW'],4500);
+    let feetStep=0,eyeStep=0;
+    for(let i=1;i<s.length;i++){feetStep=Math.max(feetStep,Math.abs(s[i].y-s[i-1].y)); eyeStep=Math.max(eyeStep,Math.abs(s[i].cy-s[i-1].cy));}
+    res.stairs={top:r3(s.at(-1).y),feetStep:r3(feetStep),eyeStep:r3(eyeStep),eyeMinAbove:r3(Math.min(...s.map(a=>a.eyeAbove)))};
+    // Look smoothing: Off is direct, Light and Standard ease to the target.
+    for(const mode of ['off','light','standard']){
+      prep({smoothing:mode}); cam.look(100,0,.0022);
+      const target=cam.yawTarget; let t90=null, ms=0;
+      for(let i=0;i<240;i++){cam.smoothLook(H); ms=(i+1)*H*1000; if(t90===null&&Math.abs(cam.yaw)>=.9*Math.abs(target)) t90=ms; if(Math.abs(cam.yaw-target)<1e-6) break;}
+      res['look_'+mode]={target:r3(target),t90:r3(t90),settleMs:r3(ms),yaw:r3(cam.yaw)};
+    }
+    prep({smoothing:'light'}); cam.setSensitivity(2,false); cam.look(100,0,.0022); for(let i=0;i<240;i++) cam.smoothLook(H);
+    res.sens2=Math.abs(r3(cam.yaw)); cam.setSensitivity(1,false);
+    // Synthetic colliders (removed again before restoring the page state).
+    const tests=[];
+    const add=(x,z,hw,hd,y0,y1)=>{const c={id:'qa45-'+tests.length,x,z,hw,hd,y0,y1,active:true};nav.addStaticCollider(c);tests.push(c);return c;};
+    const cleanup=()=>{for(const c of [...tests]) nav.removeStaticCollider(c); tests.length=0;};
+    add(0,6,2,.5,-1,3.4);
+    prep({x:0,z:9,yaw:0}); s=sim(['KeyW'],2000);
+    res.wall={z:r3(s.at(-1).z),v:r3(s.at(-1).v)};
+    // Grazing the rounded corner at several lateral offsets slides around it without penetration.
+    res.graze={};
+    for(const off of [2.02,2.06,2.12,2.20,2.30,2.37]){
+      prep({x:off,z:9,yaw:0}); s=sim(['KeyW'],3400);
+      let minDist=Infinity;
+      for(const a of s){const px=Math.max(-2,Math.min(2,a.x)),pz=Math.max(5.5,Math.min(6.5,a.z)); minDist=Math.min(minDist,Math.hypot(a.x-px,a.z-pz));}
+      res.graze[off]={endZ:r3(s.at(-1).z),minDist:r3(minDist),vmin:r3(Math.min(...s.slice(120).map(a=>a.v))),pass:s.at(-1).z<5.5&&minDist>=.378};
+    }
+    // Body-width gaps: 0.80 m passes, 0.72 m stays blocked.
+    let g1=add(-1.05,-3,.65,1,-1,3.4), g2=add(1.05,-3,.65,1,-1,3.4);
+    prep({x:0,z:1,yaw:0}); s=sim(['KeyW'],3400); res.gap080={endZ:r3(s.at(-1).z),passed:s.at(-1).z<-5};
+    nav.removeStaticCollider(g1); nav.removeStaticCollider(g2);
+    g1=add(-1.01,-3,.65,1,-1,3.4); g2=add(1.01,-3,.65,1,-1,3.4);
+    prep({x:0,z:1,yaw:0}); s=sim(['KeyW'],3400); res.gap072={endZ:r3(s.at(-1).z),minZ:r3(Math.min(...s.map(a=>a.z))),passed:s.at(-1).z<-3};
+    nav.removeStaticCollider(g1); nav.removeStaticCollider(g2);
+    // Diagonal walk into the wall slides along its face.
+    prep({x:-1.5,z:9,yaw:-.6}); s=sim(['KeyW'],2000);
+    res.slide={endX:r3(s.at(-1).x),endZ:r3(s.at(-1).z),vEnd:r3(s.at(-1).v)};
+    // A 0.12 m collider is not tunneled at run speed.
+    add(0,-6,.06,4,-1,3.4);
+    prep({x:-2,z:-6,yaw:-Math.PI/2}); s=sim(['KeyW','ShiftLeft'],1600);
+    let minThin=Infinity; for(const a of s){const px=Math.max(-.06,Math.min(.06,a.x)),pz=Math.max(-10,Math.min(-2,a.z)); minThin=Math.min(minThin,Math.hypot(a.x-px,a.z-pz));}
+    res.thin={endX:r3(s.at(-1).x),minDist:r3(minThin)};
+    cleanup();
+    // Height-aware collider: an overhead box (y0=2.1) does not block ground walking.
+    add(0,3,2,.5,2.1,3.4);
+    prep({x:0,z:6,yaw:0}); s=sim(['KeyW'],2400); res.highBox={endZ:r3(s.at(-1).z)};
+    cleanup();
+    // Eased perspective switch (stationary): direction kept, body hidden at the
+    // end, eased frames mid-blend, finite per-step camera motion.
+    prep({first:false,x:-5,z:48,yaw:0,pitch:0});
+    const before=pose(), dir0=new THREE.Vector3(before.dx,before.dy,before.dz);
+    cam.setFirst(true,false);
+    let steps=0, maxStep=0, prev=pose(), hiddenAt=null, mid=0;
+    for(let i=0;i<80;i++){
+      cam.smoothLook(H); cam.update(H,false,0,0,0);
+      const q=pose(), hop=Math.hypot(q.cx-prev.cx,q.cy-prev.cy,q.cz-prev.cz); maxStep=Math.max(maxStep,hop); prev=q; steps++;
+      if(cam.blend>0&&cam.blend<1) mid++;
+      if(hiddenAt===null&&!cam.guest.object3D.visible) hiddenAt=steps*H*1000;
+      if(cam.blend>=1) break;
+    }
+    const q1=pose();
+    res.toFirst={ms:r3(steps*H*1000),easedFrames:mid,hiddenAt:r3(hiddenAt),maxStep:r3(maxStep),
+      dirDot:r3(dir0.x*q1.dx+dir0.y*q1.dy+dir0.z*q1.dz),eye:r3(q1.cy-p.y),fov:r3(lens.fov),visible:cam.guest.object3D.visible};
+    cam.setFirst(false,false);
+    steps=0; maxStep=0; prev=pose(); let shownAt=null, showClear=null; mid=0;
+    for(let i=0;i<80;i++){
+      cam.smoothLook(H); cam.update(H,false,0,0,0);
+      const q=pose(), hop=Math.hypot(q.cx-prev.cx,q.cy-prev.cy,q.cz-prev.cz); maxStep=Math.max(maxStep,hop); prev=q; steps++;
+      if(cam.blend>0&&cam.blend<1) mid++;
+      if(shownAt===null&&cam.guest.object3D.visible){shownAt=steps*H*1000; showClear=Math.hypot(q.cx-p.x,q.cy-(p.y+1.64),q.cz-p.z);}
+      if(cam.blend>=1) break;
+    }
+    res.toThird={ms:r3(steps*H*1000),easedFrames:mid,shownAt:r3(shownAt),showClear:r3(showClear),maxStep:r3(maxStep),fov:r3(lens.fov),visible:cam.guest.object3D.visible};
+    // Repeated rapid toggles while blending stay finite and settle cleanly.
+    prep({first:true,x:-5,z:48,yaw:0,pitch:0});
+    let bad=false;
+    for(let k=0;k<7;k++){cam.setFirst(!cam.first,false); for(let i=0;i<12;i++){cam.smoothLook(H); cam.update(H,false,0,0,0);}
+      if(!Number.isFinite(cam.camera.position.x+cam.camera.position.y+cam.camera.position.z)) bad=true;}
+    for(let i=0;i<80;i++){cam.smoothLook(H); cam.update(H,false,0,0,0); if(cam.blend>=1) break;}
+    res.repeat={endFirst:cam.first,blend:r3(cam.blend),bad,visible:cam.guest.object3D.visible,fov:r3(lens.fov)};
+    // A wall behind the chase camera: the blend keeps the lens out of the wall.
+    prep({first:false,x:-6.8,z:17.2,yaw:Math.PI,pitch:0});
+    cam.setFirst(true,false);
+    let wallHit=false;
+    for(let i=0;i<80;i++){cam.smoothLook(H); cam.update(H,false,0,0,0); const q=pose(); if(nav.collides(q.cx,q.cz,.02,p.y)) wallHit=true; if(cam.blend>=1) break;}
+    res.wallSwitch={wallHit,blend:r3(cam.blend),visible:cam.guest.object3D.visible,eye:r3(pose().cy-p.y)};
+    // Restore first person at the plaza with default comfort settings.
+    cam.instantSwitch=false; cam.resetComfort(); cam.setFirst(true,true);
+    nav.applyView({x:-5,z:48,yaw:0,pitch:0});
+    return res;
+  },1/120);
+  console.log('Deterministic fixed-step (120 Hz):',JSON.stringify(det));
+  assert(Math.abs(det.walk.v-1.9)<.002 && det.walk.t90>70 && det.walk.t90<150 && det.walk.stopMs>40 && det.walk.stopMs<120,'Deterministic walk ramp and stop');
+  assert(Math.abs(det.run.v-4.3)<.002 && det.run.t90>240 && det.run.t90<400 && det.run.leaveWalk>80 && det.run.leaveWalk<180,'Deterministic run ramp');
+  assert(Math.abs(det.v_S-1.33)<.002 && Math.abs(det.v_D-1.615)<.002 && Math.abs(det.v_shiftS-1.33)<.002 && Math.abs(det.v_shiftD-1.615)<.002,'First-person backpedal and strafe are slower than walking; Shift does not sprint backwards or sideways');
+  assert(Math.abs(det.v_WD-1.817)<.005 && Math.abs(det.v_SD-1.413)<.005,'First-person diagonal speeds');
+  assert(det.reverseT90>0 && det.reverseT90<220 && det.dirT90>0 && det.dirT90<170,'Reversal and direction change are quick but eased');
+  assert(det.bobWalk.y>.022 && det.bobWalk.y<.042 && det.bobWalk.x>.01 && det.bobWalk.x<.022,'Deterministic walk bob envelope');
+  assert(det.bobRun.y>.045 && det.bobRun.y<.072 && det.bobRun.y>det.bobWalk.y*1.5 && det.bobOff.y===0,'Deterministic run bob and bob-off');
+  assert(det.idle.y>.002 && det.idle.y<.013 && det.idle.x<.006,'Subtle idle sway');
+  assert(det.bobRun.fovEnd>72.8 && det.bobRun.fovEnd<74.2 && det.fovBackRun===70,'Sprint widens the first-person lens only while running forward');
+  assert(det.landing.dipCm<-3.5 && det.landing.dipCm>-6.2 && det.landing.dipAt>500 && det.landing.dipAt<800 && det.landing.recoverMs<300,'Landing dips gently and recovers quickly');
+  assert(det.landing.apexFeet>.38 && det.landing.apexFeet<.5 && det.landing.lagMin>=-.24 && det.landing.lagMax<=.2 && Math.abs(det.landing.endAbove-1.64)<.002,'Jump arc and bounded eye lag');
+  const fx=det.effectsOff;
+  assert(fx.first.fov===70 && fx.first.fovMax===70 && Math.abs(fx.first.v-4.3)<.002,'Camera effects off: first-person sprint keeps the 70° lens and full run speed');
+  assert(fx.thirdOn.fov>65.5 && fx.thirdOn.distance>4.25,'Camera effects on: third-person sprint widens the lens and pulls the camera back');
+  assert(fx.thirdOff.fov===62 && fx.thirdOff.fovMax===62 && fx.thirdOff.distance===4 && fx.thirdOff.distanceMax===4 && Math.abs(fx.thirdOff.v-fx.thirdOn.v)<.002,
+    'Camera effects off: third-person sprint keeps 62° and a 4.0 m camera distance');
+  assert(fx.landing.dipMinCm===0 && fx.landing.onDipMinCm<-2 && fx.landing.feetDiff===0 && fx.landing.apexFeet===det.landing.apexFeet &&
+    fx.landing.lagMin>=-.24 && fx.landing.lagMax<=.2 && Math.abs(fx.landing.endAbove-1.64)<.002,'Camera effects off: no landing dip; jump arc and landing eye height unchanged');
+  assert(Math.abs(det.stairs.top-3.89)<.002 && det.stairs.eyeStep<.04 && det.stairs.eyeStep<det.stairs.feetStep*.5 && det.stairs.eyeMinAbove>1.38,'Deterministic stair eye easing');
+  assert(det.look_off.t90<=17 && det.look_off.settleMs<=17 && det.look_off.yaw===det.look_off.target,'Look smoothing Off is direct');
+  assert(det.look_light.t90>55 && det.look_light.t90<100 && det.look_light.settleMs>250 && det.look_light.settleMs<400 && det.look_light.t90>det.look_off.t90,'Light look smoothing');
+  assert(det.look_standard.t90>120 && det.look_standard.t90<190 && det.look_standard.settleMs>500 && det.look_standard.settleMs<750 && det.look_standard.t90>det.look_light.t90,'Standard look smoothing');
+  assert(det.look_light.yaw===det.look_light.target && det.look_standard.yaw===det.look_standard.target && Math.abs(det.sens2-.44)<.002,'Smoothed look settles and sensitivity scales turn');
+  assert(Math.abs(det.wall.z-6.88)<.002 && det.wall.v===0,'Deterministic wall stop at the body radius');
+  for(const off of [2.02,2.06,2.12,2.20,2.30,2.37]) {
+    const g=det.graze[off];
+    assert(g.pass && g.minDist>=.378 && g.vmin>.05,`Corner graze ${off} slides around without penetration: ${JSON.stringify(g)}`);
+  }
+  assert(det.gap080.passed && !det.gap072.passed && Math.abs(det.gap072.minZ+1.878)<.05,'Body-width gap passes, narrower gap stays blocked');
+  assert(det.slide.endX>.4 && Math.abs(det.slide.endZ-6.88)<.002 && det.slide.vEnd>.5,'Diagonal wall contact slides along the face');
+  assert(det.thin.endX<-.4 && det.thin.minDist>=.378,'Thin collider is not tunneled at run speed');
+  assert(det.highBox.endZ<2,'Overhead-only collider does not block ground walking');
+  assert(det.toFirst.ms>280 && det.toFirst.ms<380 && det.toFirst.easedFrames>=20 && det.toFirst.maxStep<.3 && det.toFirst.dirDot>.9999 && det.toFirst.visible===false && Math.abs(det.toFirst.eye-1.64)<.006 && Math.abs(det.toFirst.fov-70)<.02,'Eased switch to first person');
+  assert(det.toThird.ms>280 && det.toThird.ms<380 && det.toThird.easedFrames>=20 && det.toThird.maxStep<.3 && det.toThird.visible===true && det.toThird.showClear>.9 && Math.abs(det.toThird.fov-62)<.02,'Eased switch to third person reveals the body only once clear of the head');
+  assert(det.toFirst.hiddenAt>0 && det.toFirst.hiddenAt<det.toFirst.ms && det.toThird.shownAt>0 && det.toThird.shownAt<det.toThird.ms,'Body visibility switches during the blend');
+  assert(!det.repeat.bad && det.repeat.endFirst===false && det.repeat.blend===1 && det.repeat.visible===true && Math.abs(det.repeat.fov-62)<.02,'Rapid perspective toggles stay finite');
+  assert(!det.wallSwitch.wallHit && det.wallSwitch.blend===1 && det.wallSwitch.visible===false && Math.abs(det.wallSwitch.eye-1.64)<.006,'Perspective blend near a wall keeps the lens clear');
+  // Interactions in first person. The centre reticle is always visible; during
+  // mouse look a click selects what it rests on (every facility marker, and the
+  // villa door). E still works.
   const reticle=(selector,offset=[0,0,0],standoff=null)=>page.evaluate(async(selector,offset,standoff)=>{
     const el=document.querySelector(selector), rig=document.getElementById('camera-rig'), cam=rig.components['resort-walk'].camera;
     const target=el.object3D.localToWorld(new THREE.Vector3(...offset));
@@ -847,11 +1104,46 @@ async function run(browser) {
     ['dining','Restaurant'],['villas','Luxury Villas'],['conference','Conference Centre'],['fitness','Fitness Centre']]) {
     const v=await page.evaluate(id=>Resort.getFacility(id).view,id);
     const state=await reticle(`[data-marker="${id}"]`,[0,0,0],[v.x,v.z]);
-    assert(state.shown && state.hidden,`Reticle shown only during first-person mouse look (${id})`);
+    assert(state.shown && !state.hidden,`Reticle is visible in first person (${id})`);
     await page.waitForFunction(t=>document.querySelector('#info-title')?.textContent===t && !document.querySelector('#info-panel').hidden,{timeout:4500},title)
       .catch(()=>assert.fail(`First-person reticle selects the ${id} marker`));
     await click('#info-panel .dismiss');
   }
+  // Reticle states: faint when unlocked, brighter with mouse look, gold and
+  // scaled only when the locked centre ray hovers something; hidden in third.
+  const reticleState=await page.evaluate(async()=>{
+    const until=(fn,ms=1000)=>new Promise(resolve=>{const t0=performance.now();(function poll(){if(fn()||performance.now()-t0>ms)resolve();else setTimeout(poll,20);})();});
+    const cam=document.querySelector('#camera-rig').components['resort-walk'].camera;
+    const body=document.body.classList, dot=document.getElementById('reticle');
+    const snap=()=>({display:getComputedStyle(dot).display,opacity:getComputedStyle(dot).opacity,
+      scale:getComputedStyle(dot).transform,classes:[...body].filter(c=>['first-view','mouse-look','aim-hover'].includes(c)).sort()});
+    const out={};
+    cam.setFirst(true,true); await until(()=>snap().opacity==='0.4'); out.fpUnlocked=snap();
+    // Unlocked hover must not mark the centre reticle.
+    document.dispatchEvent(new CustomEvent('resort:hover',{detail:{label:'Test'}})); await new Promise(r=>setTimeout(r,60));
+    out.unlockedHover=snap();
+    document.dispatchEvent(new CustomEvent('resort:hover-end'));
+    const canvas=document.querySelector('#camera-rig').sceneEl.canvas;
+    let element=null; const exit=document.exitPointerLock;
+    Object.defineProperty(document,'pointerLockElement',{configurable:true,get:()=>element});
+    document.exitPointerLock=()=>{element=null; document.dispatchEvent(new Event('pointerlockchange'));};
+    element=canvas; document.dispatchEvent(new Event('pointerlockchange')); await until(()=>snap().opacity==='0.9'); out.fpLocked=snap();
+    document.dispatchEvent(new CustomEvent('resort:hover',{detail:{label:'Test'}}));
+    await until(()=>snap().classes.includes('aim-hover')&&snap().opacity==='1'&&/matrix\(1\.7/.test(snap().scale)); out.lockedHover=snap();
+    document.dispatchEvent(new CustomEvent('resort:hover-end'));
+    await until(()=>!snap().classes.includes('aim-hover')&&snap().opacity==='0.9'); out.hoverEnd=snap();
+    document.exitPointerLock(); delete document.pointerLockElement; document.exitPointerLock=exit; await new Promise(r=>setTimeout(r,260));
+    cam.setFirst(false,true); await new Promise(r=>setTimeout(r,260)); out.tp=snap();
+    cam.setFirst(true,true); await new Promise(r=>setTimeout(r,260));
+    return out;
+  });
+  console.log('Reticle states:',JSON.stringify(reticleState));
+  assert(reticleState.fpUnlocked.display==='block' && reticleState.fpUnlocked.opacity==='0.4' && !reticleState.fpUnlocked.classes.includes('mouse-look'),'Reticle is always visible but faint in first person');
+  assert(!reticleState.unlockedHover.classes.includes('aim-hover'),'Unlocked hover does not mark the centre reticle');
+  assert(reticleState.fpLocked.opacity==='0.9' && reticleState.fpLocked.classes.includes('mouse-look'),'Mouse look brightens the reticle');
+  assert(reticleState.lockedHover.classes.includes('aim-hover') && reticleState.lockedHover.opacity==='1' && /matrix\(1\.7/.test(reticleState.lockedHover.scale),'Locked centre hover turns the reticle gold and larger');
+  assert(!reticleState.hoverEnd.classes.includes('aim-hover') && reticleState.hoverEnd.opacity==='0.9','Reticle hover feedback clears');
+  assert(reticleState.tp.display==='none','Reticle hidden in third person');
   const doorOpen=await page.evaluate(()=>!Resort.navigation.collides(-29.5,-60));
   await place(-29.5,-57.4,0); await still();
   await reticle('#garden-villa-door',[0.8,1.25,0]);
@@ -861,6 +1153,151 @@ async function run(browser) {
   await reticle('#garden-villa-door',[0.8,1.25,0]);
   await page.waitForFunction(open=>Resort.navigation.collides(-29.5,-60)!==open,{timeout:4500},doorOpen);
   await sleep(1300);
+  // The open door leaf is a rotated dynamic collider: walking out near its hinge
+  // slides around it, and walking into its face slides along it toward the tip.
+  const leafDist=(samples,leaf)=>{
+    const dx=Math.cos(leaf.angle), dz=-Math.sin(leaf.angle);
+    let min=Infinity;
+    for(const p of samples){
+      const vx=p.x-leaf.hx, vz=p.z-leaf.hz, t=Math.max(0,Math.min(leaf.width,vx*dx+vz*dz));
+      min=Math.min(min,Math.hypot(vx-t*dx,vz-t*dz));
+    }
+    return min;
+  };
+  await page.evaluate(()=>{const d=document.querySelector('#garden-villa-door').components['door-interaction']; if(!d.openState) d.open();});
+  await page.waitForFunction(()=>{const d=document.querySelector('#garden-villa-door').components['door-interaction'];return d.openState&&!d.animating;},{timeout:4000});
+  const leaf=await page.evaluate(()=>{const d=document.querySelector('#garden-villa-door').components['door-interaction']; const pos=d.el.getAttribute('position'); return {hx:pos.x,hz:pos.z,angle:d.el.object3D.rotation.y,width:d.data.width};});
+  await place(-30.12,-62.2,Math.PI); await still();
+  const slideHinge=await fp(['KeyW'],2400);
+  const hingeMin=r3(leafDist(slideHinge,leaf));
+  const hingeEnd=slideHinge.at(-1);
+  await place(-29.2,-58.75,Math.PI/2); await still();
+  const slideFace=await fp(['KeyW'],2400);
+  const faceMin=r3(leafDist(slideFace,leaf));
+  const faceEnd=slideFace.at(-1);
+  const alongLeaf=p=>((p.x-leaf.hx)*Math.cos(leaf.angle)+(p.z-leaf.hz)*-Math.sin(leaf.angle));
+  const doorSlide={hingeEnd:[r3(hingeEnd.x),r3(hingeEnd.z)],hingeMin,faceMin,faceAlong:[r3(alongLeaf(slideFace[0])),r3(alongLeaf(faceEnd))],faceEnd:[r3(faceEnd.x),r3(faceEnd.z)]};
+  console.log('Open door leaf sliding:',doorSlide);
+  assert(hingeEnd.z>-58.3 && hingeMin>=.43,'Walking out near the hinge slides around the open door leaf');
+  assert(faceMin>=.43 && alongLeaf(faceEnd)>alongLeaf(slideFace[0])+.3,'Walking into the open door face slides along it toward the free end');
+  await page.evaluate(()=>document.querySelector('#garden-villa-door').components['door-interaction'].close());
+  await page.waitForFunction(()=>{const d=document.querySelector('#garden-villa-door').components['door-interaction'];return !d.openState&&!d.animating&&d.collider?.active;},{timeout:4000});
+  // Comfort settings: defaults, working controls, persistence, explicit values
+  // surviving OS preference changes, reduced-motion defaults and reset.
+  const comfortRead=()=>page.evaluate(()=>{
+    const cam=document.querySelector('#camera-rig').components['resort-walk'].camera;
+    return {bob:cam.bob,sensitivity:cam.sensitivity,smoothing:cam.smoothing,instant:cam.instantSwitch,
+      uiBob:document.querySelector('#camera-bob').checked,uiSmooth:document.querySelector('#look-smoothing').value,
+      uiSens:document.querySelector('#look-sensitivity').value,uiSensOut:document.querySelector('#look-sensitivity-value').textContent,
+      uiInstant:document.querySelector('#camera-instant').checked,
+      effects:cam.effects,uiEffects:document.querySelector('#camera-effects').checked,
+      stored:['ah-camera-bob','ah-camera-sensitivity','ah-camera-smoothing','ah-camera-instant','ah-camera-effects'].map(k=>localStorage.getItem(k))};
+  });
+  // Teleport fade: samples the veil's opacity through one fadeThen().
+  const veilFade=()=>page.evaluate(()=>new Promise(resolve=>{
+    const veil=document.getElementById('fade-veil'), samples=[], t0=performance.now();
+    const style={veil:getComputedStyle(veil).transitionDuration,slides:getComputedStyle(document.querySelector('.slides img')).transitionDuration};
+    Resort.ui.fadeThen(()=>{});
+    // The opacity transition actually started (deterministic, unlike frame sampling under load).
+    samples.push(+getComputedStyle(veil).opacity);
+    const started=veil.getAnimations().filter(a=>a.transitionProperty==='opacity').map(a=>a.effect.getTiming().duration);
+    (function frame(){
+      samples.push(+getComputedStyle(veil).opacity);
+      if(performance.now()-t0<700) requestAnimationFrame(frame);
+      else resolve({...style,started,first:samples[0],partial:samples.filter(o=>o>.02&&o<.98).length,max:Math.max(...samples),last:samples.at(-1),frames:samples.length});
+    })();
+  }));
+  // A black cut would read opacity 1 immediately with no transition; a fade starts at 0
+  // with a 170 ms opacity transition and passes through intermediate values.
+  const fades=v=>v.veil==='0.17s' && v.started.length===1 && v.started[0]===170 && v.first<.05 && v.partial>=1 && v.max>.5 && v.last===0;
+  await page.evaluate(()=>{
+    for(const k of ['ah-camera-bob','ah-camera-sensitivity','ah-camera-smoothing','ah-camera-instant','ah-camera-effects']) localStorage.removeItem(k);
+    document.querySelector('#comfort-reset').click();
+  });
+  const comfort0=await comfortRead();
+  assert(comfort0.bob && comfort0.sensitivity===1 && comfort0.smoothing==='light' && !comfort0.instant &&
+    comfort0.uiBob && comfort0.uiSmooth==='light' && comfort0.uiSens==='1' && comfort0.uiSensOut==='1.0×' && !comfort0.uiInstant &&
+    comfort0.effects===true && comfort0.uiEffects===true &&
+    comfort0.stored.every(v=>v===null),'Comfort defaults are bob on, sensitivity 1.0, light smoothing, blended switch, camera effects on');
+  const comfort1=await page.evaluate(()=>{
+    document.querySelector('#camera-bob').click();
+    const range=document.querySelector('#look-sensitivity'); range.value='1.6'; range.dispatchEvent(new Event('input',{bubbles:true}));
+    const sel=document.querySelector('#look-smoothing'); sel.value='standard'; sel.dispatchEvent(new Event('change',{bubbles:true}));
+    document.querySelector('#camera-instant').click();
+    const cam=document.querySelector('#camera-rig').components['resort-walk'].camera;
+    // Camera effects: toggled off, then explicitly back on (the normal default),
+    // which must still be saved as an explicit choice.
+    const fxBox=document.querySelector('#camera-effects');
+    fxBox.click(); const effectsOff={effects:cam.effects,ui:fxBox.checked,stored:localStorage.getItem('ah-camera-effects')};
+    fxBox.click();
+    cam.setFirst(false,true); cam.setFirst(true,false);
+    const instantBlend=cam.blend, yawBefore=cam.yaw;
+    cam.look(100,0,1); const targetDelta=cam.yawTarget-yawBefore; cam.smoothLook(1/120);
+    const easedDelta=cam.yaw-yawBefore;
+    Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0});
+    return {bob:cam.bob,sensitivity:cam.sensitivity,smoothing:cam.smoothing,instantSwitch:cam.instantSwitch,
+      effects:cam.effects,uiEffects:fxBox.checked,effectsOff,
+      uiSensOut:document.querySelector('#look-sensitivity-value').textContent,
+      stored:['ah-camera-bob','ah-camera-sensitivity','ah-camera-smoothing','ah-camera-instant','ah-camera-effects'].map(k=>localStorage.getItem(k)),
+      instantBlend,targetDelta:+Number(targetDelta).toFixed(3),easedDelta:+Number(easedDelta).toFixed(3)};
+  });
+  console.log('Comfort settings changed:',comfort1);
+  assert(!comfort1.bob && comfort1.sensitivity===1.6 && comfort1.smoothing==='standard' && comfort1.instantSwitch===true &&
+    comfort1.uiSensOut==='1.6×' && comfort1.stored.join('|')==='off|1.6|standard|on|on','Comfort controls save their changes');
+  assert(comfort1.effectsOff.effects===false && comfort1.effectsOff.ui===false && comfort1.effectsOff.stored==='off' &&
+    comfort1.effects===true && comfort1.uiEffects===true,'Camera effects setting toggles and saves both ways');
+  assert(comfort1.instantBlend===1 && comfort1.targetDelta===-160 && comfort1.easedDelta<-10 && comfort1.easedDelta>-30,
+    'Comfort settings change switch and look behaviour');
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]); await sleep(220);
+  const reduceKeep=await comfortRead();
+  assert(!reduceKeep.bob && reduceKeep.instant===true && reduceKeep.smoothing==='standard' && reduceKeep.sensitivity===1.6 &&
+    reduceKeep.effects===true && reduceKeep.uiEffects===true && reduceKeep.stored.join('|')==='off|1.6|standard|on|on',
+    'Explicit comfort choices are kept when the OS preference changes');
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'no-preference'}]); await sleep(220);
+  await page.evaluate(()=>document.querySelector('#comfort-reset').click());
+  const resetNormal=await comfortRead();
+  assert(resetNormal.bob && resetNormal.sensitivity===1 && resetNormal.smoothing==='light' && !resetNormal.instant &&
+    resetNormal.effects===true && resetNormal.uiEffects===true && resetNormal.stored.every(v=>v===null),
+    'Reset restores normal defaults and clears saved values');
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]); await sleep(260);
+  const reduceAuto=await comfortRead();
+  assert(!reduceAuto.bob && reduceAuto.smoothing==='off' && reduceAuto.instant===true && reduceAuto.sensitivity===1 &&
+    !reduceAuto.uiBob && reduceAuto.uiSmooth==='off' && reduceAuto.uiInstant===true &&
+    reduceAuto.effects===false && reduceAuto.uiEffects===false && reduceAuto.stored.every(v=>v===null),
+    'Reduced motion applies comfort defaults to untouched settings');
+  // Under reduced motion the teleport veil still fades instead of cutting to black,
+  // and the other transitions (slideshow crossfade) stay off.
+  const veilReduce=await veilFade();
+  console.log('Teleport fade (reduced motion):',veilReduce);
+  assert(fades(veilReduce) && veilReduce.slides==='0s',
+    'Reduced motion keeps a gentle teleport fade instead of a black cut');
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'no-preference'}]); await sleep(260);
+  const normalAuto=await comfortRead();
+  assert(normalAuto.bob && normalAuto.smoothing==='light' && !normalAuto.instant && normalAuto.uiBob && !normalAuto.uiInstant &&
+    normalAuto.effects===true && normalAuto.uiEffects===true,
+    'Leaving reduced motion restores normal defaults');
+  const veilNormal=await veilFade();
+  console.log('Teleport fade (normal motion):',veilNormal);
+  assert(fades(veilNormal) && veilNormal.slides==='1.2s',
+    'Normal motion teleport fade and slideshow crossfade are unchanged');
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]); await sleep(200);
+  await page.evaluate(()=>{
+    document.querySelector('#camera-bob').click();
+    const sel=document.querySelector('#look-smoothing'); sel.value='standard'; sel.dispatchEvent(new Event('change',{bubbles:true}));
+    document.querySelector('#camera-effects').click();
+    document.querySelector('#comfort-reset').click();
+  });
+  const reduceReset=await comfortRead();
+  assert(!reduceReset.bob && reduceReset.smoothing==='off' && reduceReset.instant===true &&
+    reduceReset.effects===false && reduceReset.uiEffects===false && reduceReset.stored.every(v=>v===null),
+    'Reset under reduced motion restores its defaults and clears saved values');
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'no-preference'}]); await sleep(240);
+  await page.evaluate(()=>{
+    document.querySelector('#comfort-reset').click();
+    const cam=document.querySelector('#camera-rig').components['resort-walk'].camera;
+    cam.setFirst(true,true);
+    Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0});
+  });
   await place(19,19,-.6); await page.keyboard.press('e');
   await page.waitForFunction(()=>document.querySelector('#info-title')?.textContent==='Pool & Poolside' && !document.querySelector('#info-panel').hidden,{timeout:4500});
   await click('#info-panel .dismiss');
@@ -868,7 +1305,7 @@ async function run(browser) {
   await click('[data-place="fitness"]');
   await page.waitForFunction(()=>document.querySelector('#info-title')?.textContent==='Fitness Centre',{timeout:4500});
   const arrived=await controller();
-  assert(arrived.firstPerson && !arrived.visible && Math.abs(arrived.camera[1]-arrived.y-1.64)<.001,'Facility travel stays in first person');
+  assert(arrived.firstPerson && !arrived.visible && Math.abs(arrived.camera[1]-arrived.y-1.64)<.006,'Facility travel stays in first person');
   await click('#info-panel .dismiss');
   await page.evaluate(()=>Resort.navigation.teleportToStart()); await frame();
   await page.keyboard.press('v'); await switched(); await frame();
@@ -876,6 +1313,197 @@ async function run(browser) {
   assert(!backThird.firstPerson && backThird.visible,'Back in third person');
   console.log('First person: eye, eased switching, view-relative movement, look, bob, collisions, corner assist, stairs, doorway and reticle selection OK');
   console.log('3D picking, panel, door, water, lighting and collisions OK');
+  // Drone / aerial free camera: its own rig and lens; the guest stays exactly put.
+  const drone=()=>page.evaluate(()=>{
+    const scene=document.querySelector('a-scene');
+    return {...Resort.drone.state(),guestCam:scene.camera===document.getElementById('camera').getObject3D('camera'),
+      body:document.body.classList.contains('drone-mode'),hud:!document.getElementById('drone-hud').hidden,
+      cursor:document.querySelector('[cursor]').getAttribute('raycaster').enabled,info:!document.getElementById('info-panel').hidden};
+  });
+  const guestPose=()=>page.evaluate(()=>{
+    const w=document.getElementById('camera-rig').components['resort-walk'], c=w.camera, p=w.el.object3D.position;
+    return {x:p.x,y:p.y,z:p.z,yaw:c.yaw,pitch:c.pitch,zoom:c.zoom,first:c.first,body:c.guest.object3D.rotation.y,
+      vx:w.vx,vz:w.vz,grounded:w.grounded,visible:c.guest.object3D.visible,lens:c.camera.getWorldPosition(new THREE.Vector3()).toArray()};
+  });
+  const sameGuest=(a,b,lens=1e-9)=>['x','y','z','yaw','pitch','zoom','first','body'].every(k=>a[k]===b[k]) &&
+    a.lens.every((v,i)=>Math.abs(v-b.lens[i])<lens);
+  const landed=()=>page.waitForFunction(()=>!Resort.drone.active && !Resort.drone.component.exiting,{timeout:4000});
+  const baseFog=await page.evaluate(()=>{const f=document.querySelector('a-scene').object3D.fog; return {near:f.near,far:f.far};});
+  await page.evaluate(()=>{
+    const cam=document.querySelector('#camera-rig').components['resort-walk'].camera;
+    window.qaBob=cam.bob; cam.setBob(false,false);
+    Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0});
+  });
+  await sleep(300); await frame();
+  const guest0=await guestPose();
+  assert(!guest0.first,'Drone tests start in third person');
+  await page.keyboard.press('f'); await frame();
+  const flying=await drone(), takeoffFrom=await page.evaluate(()=>Resort.drone.component.takeoff?.y0);
+  assert(flying.active && flying.cameraActive && !flying.guestCam && flying.body && flying.hud && !flying.cursor && flying.takeoff,
+    `F enters drone view on its own lens: ${JSON.stringify(flying)}`);
+  assert.equal(await page.$eval('#drone',e=>e.getAttribute('aria-pressed')),'true');
+  assert(await page.$eval('#perspective',e=>e.disabled),'Perspective switch is disabled while flying');
+  await page.waitForFunction(()=>!Resort.drone.state().takeoff,{timeout:4000});
+  const lifted=await drone();
+  assert(Math.abs(takeoffFrom-guest0.lens[1])<1e-3 && Math.abs(lifted.y-takeoffFrom-3)<1e-6,
+    `Cinematic take-off starts at the guest lens and climbs 3 m: ${JSON.stringify({from:takeoffFrom,lens:guest0.lens[1],to:lifted.y})}`);
+  // Guest keys do nothing while flying; flight keys move only the drone.
+  const guestFly=await guestPose();
+  await page.keyboard.press('Space'); await page.keyboard.press('e'); await page.keyboard.press('v'); await sleep(200);
+  await page.keyboard.down('w'); await sleep(600); await page.keyboard.up('w');
+  await page.keyboard.down('Space'); await sleep(400); await page.keyboard.up('Space');
+  await sleep(150);
+  const flown=await drone(), guestStill=await guestPose();
+  assert(sameGuest(guest0,guestFly) && sameGuest(guest0,guestStill) && guestStill.visible && guestStill.grounded && !flown.info,
+    `The guest stays exactly in place and visible while the drone flies: ${JSON.stringify({guest0,guestStill})}`);
+  assert(flown.z<lifted.z-1 && flown.y>lifted.y+.5,`W and Space fly the drone: ${JSON.stringify({lifted,flown})}`);
+  // Mouse drag looks and the wheel zooms the drone lens, never the guest camera.
+  await page.mouse.move(640,380); await page.mouse.down(); await page.mouse.move(700,360,{steps:5}); await page.mouse.up();
+  await page.mouse.wheel({deltaY:120}); await sleep(60); await page.mouse.wheel({deltaY:120}); await sleep(60);
+  const looked=await drone(), guestLook=await guestPose();
+  assert(looked.yawTarget<flown.yawTarget-.05 && looked.fovTarget===flown.fovTarget+10 && sameGuest(guest0,guestLook),
+    `Drag look and wheel zoom drive only the drone: ${JSON.stringify({yaw:[flown.yawTarget,looked.yawTarget],fov:[flown.fovTarget,looked.fovTarget]})}`);
+  // Speed levels: [ and ], and the speed chip.
+  await page.keyboard.press('BracketRight'); const levelUp=(await drone()).level;
+  await page.keyboard.press('BracketLeft'); await page.keyboard.press('BracketLeft'); const levelDown=(await drone()).level;
+  await page.click('#drone-speed');
+  const speedChip=await page.evaluate(()=>({level:Resort.drone.state().level,text:document.getElementById('drone-speed').textContent}));
+  assert(levelUp===2 && levelDown===0 && speedChip.level===1 && speedChip.text==='Normal',`Speed levels: ${JSON.stringify({levelUp,levelDown,speedChip})}`);
+  // Ctrl shortcuts are held back while flying; closing the tab asks first.
+  const flightGuards=await page.evaluate(()=>{
+    const key=new KeyboardEvent('keydown',{code:'KeyS',key:'s',ctrlKey:true,bubbles:true,cancelable:true}); window.dispatchEvent(key);
+    window.dispatchEvent(new KeyboardEvent('keyup',{code:'KeyS',key:'s',bubbles:true}));
+    const unload=new Event('beforeunload',{cancelable:true}); window.dispatchEvent(unload);
+    return {ctrl:key.defaultPrevented,unload:unload.defaultPrevented};
+  });
+  assert(flightGuards.ctrl && flightGuards.unload,`Ctrl shortcut and tab-close guards in drone view: ${JSON.stringify(flightGuards)}`);
+  // F returns: guest camera, exact pose, previous perspective, fog and cursor.
+  await page.keyboard.press('f'); await landed(); await frame();
+  const landedState=await drone(), guestBack=await guestPose();
+  assert(landedState.guestCam && !landedState.cameraActive && !landedState.body && !landedState.hud && landedState.cursor &&
+    landedState.fog.near===baseFog.near && landedState.fog.far===baseFog.far,
+    `F exits to the guest camera and restores the fog: ${JSON.stringify(landedState)}`);
+  assert(sameGuest(guest0,guestBack) && guestBack.visible && !guestBack.first,
+    `Third person returns exactly: ${JSON.stringify({guest0,guestBack})}`);
+  assert(await page.evaluate(()=>{const e=new Event('beforeunload',{cancelable:true}); window.dispatchEvent(e); return !e.defaultPrevented;}),
+    'The tab-close guard is removed after landing');
+  // First person: drone and back with Esc returns the same eye.
+  await page.keyboard.press('v'); await switched(); await sleep(150); await frame();
+  const first0=await guestPose();
+  await page.keyboard.press('f'); await sleep(400);
+  assert((await drone()).active,'F enters drone view from first person');
+  await page.keyboard.press('Escape'); await landed(); await frame();
+  const first1=await guestPose();
+  assert(first1.first && !first1.visible && (await drone()).guestCam && sameGuest(first0,first1,1e-6),
+    `Esc returns to the same first-person eye: ${JSON.stringify({first0,first1})}`);
+  await page.keyboard.press('v'); await switched(); await frame();
+  assert(!(await guestPose()).first,'V still switches perspective after a flight');
+  // Entering mid-walk: the guest stops exactly where it is and stays there.
+  await page.evaluate(()=>Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0})); await frame();
+  await page.keyboard.down('w'); await sleep(700);
+  const walkIn=await guestPose();
+  await page.keyboard.press('f');
+  const stopIn=await guestPose(); await sleep(400); await page.keyboard.up('w');
+  const heldIn=await guestPose();
+  await page.keyboard.press('f'); await landed(); await sleep(150);
+  const resumeIn=await guestPose();
+  assert(Math.hypot(walkIn.vx,walkIn.vz)>1 && stopIn.vx===0 && stopIn.vz===0 && heldIn.x===stopIn.x && heldIn.z===stopIn.z &&
+    resumeIn.x===stopIn.x && resumeIn.z===stopIn.z && resumeIn.vx===0 && resumeIn.vz===0,
+    `Entering while walking stops the guest in place: ${JSON.stringify({walkIn,stopIn,resumeIn})}`);
+  // Deterministic flight model: fixed steps on a paused scene.
+  const flight=await page.evaluate(()=>{
+    const D=Resort.drone, c=D.component, L=D.limits, H=1/120, scene=document.querySelector('a-scene');
+    scene.pause();
+    D.enter({takeoff:false});
+    const at=(x,y,z,yaw=0,pitch=0)=>{c.pos.set(x,y,z); c.vel.set(0,0,0); c.yaw=c.yawTarget=yaw; c.pitch=c.pitchTarget=pitch; c.takeoff=null; c.release(); c.level=1; c.hit=false;};
+    let deepest=0;
+    const fly=(keys,ms)=>{ for(const k of keys) c.keys[k]=true; const out=[];
+      for(let i=0;i<Math.round(ms/1000/H);i++){ D.step(H); deepest=Math.max(deepest,Resort.player.solidDepth(c.pos,L.RADIUS));
+        out.push({x:c.pos.x,y:c.pos.y,z:c.pos.z,v:Math.hypot(c.vel.x,c.vel.z),hit:c.hit}); }
+      for(const k of keys) c.keys[k]=false; return out; };
+    const r={levels:[]};
+    for(let lv=0;lv<4;lv++){at(-5,20,40); c.level=lv; r.levels.push(fly(['KeyW'],3000).at(-1).v);}
+    at(-5,20,40); r.boost=fly(['KeyW','ShiftLeft'],3000).at(-1).v;
+    at(-5,20,40); let s=fly(['KeyW'],3000); r.ramp=s.findIndex(a=>a.v>=5.4)*H;
+    s=fly([],1500); r.stop=s.findIndex(a=>a.v<.06)*H;
+    at(-5,20,40,0,-1.2); s=fly(['KeyW'],2000); r.level={dy:s.at(-1).y-20,dz:s.at(-1).z-40};
+    at(-5,20,40); r.climb=fly(['Space'],2000).at(-1).y-20;
+    at(-5,20,40); r.ctrl=fly(['ControlLeft'],2000).at(-1).y-20;
+    at(-5,20,40); r.c=fly(['KeyC'],2000).at(-1).y-20;
+    at(-5,84,40); c.level=3; s=fly(['Space','ShiftLeft'],5000); r.ceiling=Math.max(...s.map(a=>a.y));
+    at(-5,8,40); c.level=3; s=fly(['ControlLeft','ShiftLeft'],5000); r.ground={min:Math.min(...s.map(a=>a.y)),floor:c.floor()};
+    at(100,30,0,-Math.PI/2); c.level=3; s=fly(['KeyW','ShiftLeft'],5000); r.edge=Math.max(...s.map(a=>a.x));
+    at(-5,20,40); c.look(0,-1e5,.0022); r.pitchUp=c.pitchTarget; c.look(0,1e5,.0022); r.pitchDown=c.pitchTarget;
+    for(let i=0;i<30;i++) c.zoomBy(1); r.zoomMax=c.fovTarget; for(let i=0;i<30;i++) c.zoomBy(-1); r.zoomMin=c.fovTarget;
+    c.fovTarget=60; c.yawTarget=.7; fly([],1000); r.roll=c.cameraEl.object3D.rotation.z;
+    // Obstacles: reception colonnade and roof, a palm trunk, a boundary-tree canopy.
+    at(-5,3,26); c.level=3; s=fly(['KeyW','ShiftLeft'],3000); r.porch={end:s.at(-1).z,hit:s.some(a=>a.hit),last:s.at(-1).v};
+    at(-5,14,30); c.level=2; s=fly(['ControlLeft'],4000); r.roof={min:Math.min(...s.map(a=>a.y)),hit:s.some(a=>a.hit)};
+    at(-5.8,3,59); s=fly(['KeyW'],3000); r.trunk={gap:Math.min(...s.map(a=>Math.hypot(a.x+5.8,a.z-55))),hit:s.some(a=>a.hit)};
+    at(60,5.4,-9,-Math.PI/2); s=fly(['KeyW'],3000); r.canopy={max:Math.max(...s.map(a=>a.x)),hit:s.some(a=>a.hit)};
+    r.deepest=deepest;
+    // Starting inside a structure's reach, the drone can always back out.
+    at(-5,2,16.45); const d0=Resort.player.solidDepth(c.pos,L.RADIUS); fly(['KeyS'],1500);
+    r.escape={start:d0,end:Resort.player.solidDepth(c.pos,L.RADIUS)};
+    at(0,90,40); c.updateFog(0,true); r.fogHigh=c.state().fog;
+    at(-5,1.7,48); c.takeoff={t:0,y0:1.7}; s=fly([],1200); r.takeoff={half:s[59].y-1.7,end:s.at(-1).y-1.7};
+    D.exit({instant:true,quiet:true});
+    const f=scene.object3D.fog; r.fogAfter={near:f.near,far:f.far};
+    scene.play();
+    return r;
+  });
+  console.log('Drone flight:',JSON.stringify(flight,(k,v)=>typeof v==='number'?+v.toFixed(3):v));
+  const close=(a,b,e)=>Math.abs(a-b)<e;
+  assert(flight.levels.every((v,i)=>close(v,[3,6,10,16][i],.02)) && close(flight.boost,13.2,.03),'Drone speed levels and Shift boost');
+  assert(flight.ramp>.5 && flight.ramp<1.4 && flight.stop>.6 && flight.stop<2,'Drone accelerates and brakes smoothly');
+  assert(flight.level.dy===0 && flight.level.dz<-5,'Looking down still flies level');
+  assert(flight.climb>6 && flight.ctrl<-6 && close(flight.ctrl,flight.c,1e-9) && close(flight.climb,-flight.ctrl,1e-6),'Space climbs, Ctrl and C descend');
+  assert(flight.ceiling===90 && close(flight.ground.min,flight.ground.floor+1.2,1e-9) && flight.edge===115,'Altitude ceiling, ground clearance and boundary hold');
+  assert(close(flight.pitchUp,.35,1e-9) && close(flight.pitchDown,-1.48,1e-9) && flight.zoomMax===75 && flight.zoomMin===25 && flight.roll===0,
+    'Pitch limits, zoom limits and a level horizon');
+  assert(flight.porch.hit && flight.porch.end>21 && flight.porch.last<.05 && flight.roof.hit && flight.roof.min>7.6 &&
+    flight.trunk.hit && flight.trunk.gap>.6 && flight.canopy.hit && flight.canopy.max<68-4.7-.45+.01 && flight.deepest<=1e-4,
+    'Columns, roofs, palm trunks and tree canopies stop the drone without entering them');
+  assert(flight.escape.start>.1 && flight.escape.end===0,'A drone touching a structure can always back out');
+  assert(flight.fogHigh.far>baseFog.far*1.25 && flight.fogHigh.far<=340 && flight.fogHigh.near>baseFog.near &&
+    flight.fogAfter.near===baseFog.near && flight.fogAfter.far===baseFog.far,'Fog opens up at altitude and is restored on landing');
+  assert(close(flight.takeoff.half,1.5,.05) && close(flight.takeoff.end,3,1e-6),'Take-off eases up 3 m over one second');
+  // Facility buttons while flying: back to the guest, then the normal teleport.
+  await page.keyboard.press('f'); await sleep(300);
+  await click('[data-place="pool"]');
+  await page.waitForFunction(()=>!Resort.drone.active && document.querySelector('#info-title')?.textContent==='Pool & Poolside' &&
+    !document.getElementById('info-panel').hidden,{timeout:4500});
+  const poolView=await page.evaluate(()=>Resort.getFacility('pool').view), atPool=await view(), poolDrone=await drone();
+  assert(atPool.x===poolView.x && atPool.z===poolView.z && poolDrone.guestCam && !poolDrone.body && poolDrone.cursor &&
+    poolDrone.fog.far===baseFog.far,`Facility travel from the drone lands the guest normally: ${JSON.stringify({atPool,poolView})}`);
+  await click('#info-panel .dismiss');
+  await page.keyboard.press('f'); await sleep(300);
+  await click('#arrival');
+  await page.waitForFunction(()=>!Resort.drone.active,{timeout:4500});
+  assert((await drone()).guestCam,'Arrival button from the drone returns to the guest');
+  await page.keyboard.press('f'); await sleep(300);
+  await click('#guided');
+  await page.waitForFunction(()=>!Resort.drone.active && Resort.navigation.isTourActive(),{timeout:5000});
+  await page.keyboard.press('f'); await sleep(200);
+  assert(await page.evaluate(()=>Resort.drone.active && !Resort.navigation.isTourActive()),'Starting the drone ends a guided tour');
+  await page.keyboard.press('f'); await landed();
+  // Reduced motion: no take-off climb, and look smoothing Off is direct.
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'reduce'}]); await sleep(200);
+  await page.keyboard.press('f'); await frame();
+  const calm0=await drone(); await sleep(700); const calm1=await drone();
+  const directLook=await page.evaluate(()=>{const c=Resort.drone.component; c.look(100,0,.0022); Resort.drone.step(1/120); return c.yaw===c.yawTarget;});
+  assert(calm0.active && !calm0.takeoff && calm1.y===calm0.y && directLook,
+    `Reduced motion skips the take-off and eases nothing: ${JSON.stringify({calm0:calm0.y,calm1:calm1.y,directLook})}`);
+  await page.keyboard.press('f'); await landed();
+  await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'no-preference'}]); await sleep(240);
+  await page.evaluate(()=>{
+    const cam=document.querySelector('#camera-rig').components['resort-walk'].camera;
+    cam.setBob(window.qaBob,false);
+    Resort.navigation.teleportToStart();
+  });
+  await frame();
+  assert(!(await guestPose()).first && (await drone()).guestCam,'Back in third person after the drone tests');
+  console.log('Drone view: enter/exit, guest preservation, flight, limits, obstacles, fog, navigation and reduced motion OK');
   await page.evaluate(()=>{
     Resort.navigation.tour.dwell=1900;
     window.visited=[];
@@ -1019,6 +1647,48 @@ async function run(browser) {
   await page.waitForSelector('#info-panel:not([hidden])',{timeout:4000});
   assert.equal(await page.$eval('#info-title',el=>el.textContent),'Grand Reception');
   await click('#info-panel .dismiss');
+  // Drone view on touch: joystick flies, the rocker changes altitude, a swipe looks,
+  // and the top-bar button (labelled "Exit drone") returns to the same first-person eye.
+  await page.evaluate(()=>Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0})); await frame();
+  const touchGuest=await guestPose();
+  await page.tap('#drone');
+  await page.waitForFunction(()=>Resort.drone.active && !Resort.drone.state().takeoff,{timeout:4000});
+  const touchLayout=await page.evaluate(()=>{
+    const box=s=>{const b=document.querySelector(s).getBoundingClientRect(); return {l:b.left,t:b.top,r:b.right,b:b.bottom,w:b.width};};
+    const shown=s=>{const e=document.querySelector(s); return getComputedStyle(e).display!=='none' && e.getBoundingClientRect().width>0;};
+    const hit=(a,b)=>a.l<b.r && b.l<a.r && a.t<b.b && b.t<a.b;
+    const top=[...document.querySelectorAll('.hud-top button')].filter(e=>e.getBoundingClientRect().width>0).map(e=>{const b=e.getBoundingClientRect(); return {l:b.left,t:b.top,r:b.right,b:b.bottom};});
+    const status=box('.drone-status'), lift=box('#drone-lift'), pad=box('#touch-pad'), places=box('#places');
+    return {label:document.querySelector('#drone span').textContent, labelShown:shown('#drone span'), rocker:shown('#drone-lift'),
+      interact:shown('#interact'), keys:shown('.drone-keys'), overflow:document.documentElement.scrollWidth>innerWidth,
+      inView:top.every(b=>b.l>=0 && b.r<=innerWidth), clash:top.some(b=>hit(b,status)) || hit(status,pad) || hit(lift,pad) || hit(lift,places)};
+  });
+  assert(touchLayout.label==='Exit drone' && touchLayout.labelShown && touchLayout.rocker && !touchLayout.interact && !touchLayout.keys &&
+    !touchLayout.overflow && touchLayout.inView && !touchLayout.clash,`Mobile drone controls: ${JSON.stringify(touchLayout)}`);
+  await snapshot('mobile-drone');
+  const touchStart=await drone();
+  await touch('touchStart',[stick]); await sleep(600);
+  await touch('touchStart',[stick,{x:230,y:420,id:2}]);
+  await touch('touchMove',[stick,{x:300,y:420,id:2}]);
+  await frame(); await touch('touchEnd',[]); await sleep(300);
+  const touchFlown=await drone();
+  const centreOf=sel=>page.$eval(sel,el=>{const b=el.getBoundingClientRect(); return [b.x+b.width/2,b.y+b.height/2];});
+  const [upX,upY]=await centreOf('#drone-up'), [downX,downY]=await centreOf('#drone-down');
+  await touch('touchStart',[{x:upX,y:upY,id:3}]); await sleep(600); await touch('touchEnd',[]); await sleep(400);
+  const touchUp=await drone();
+  await touch('touchStart',[{x:downX,y:downY,id:4}]); await sleep(500); await touch('touchEnd',[]); await sleep(400);
+  const touchDown=await drone();
+  const touchHeld=await guestPose();
+  assert(touchStart.z-touchFlown.z>1 && touchFlown.yawTarget<touchStart.yawTarget-.1 && touchUp.y>touchFlown.y+1 && touchDown.y<touchUp.y-.5 &&
+    await page.evaluate(()=>Resort.drone.component.lift===0 && !Resort.drone.component.stick.x && !Resort.drone.component.stick.y),
+    `Joystick, swipe and altitude rocker fly the drone: ${JSON.stringify({start:[touchStart.z,touchStart.yawTarget],flown:[touchFlown.z,touchFlown.yawTarget,touchFlown.y],up:touchUp.y,down:touchDown.y})}`);
+  assert(touchHeld.x===touchGuest.x && touchHeld.z===touchGuest.z && touchHeld.yaw===touchGuest.yaw,'The guest stays put while flying on touch');
+  await page.tap('#drone'); await landed(); await frame();
+  const touchBack=await guestPose();
+  assert(touchBack.first && touchBack.x===touchGuest.x && touchBack.z===touchGuest.z && touchBack.yaw===touchGuest.yaw && touchBack.pitch===touchGuest.pitch &&
+    (await drone()).guestCam && await page.$eval('#drone span',e=>e.textContent==='Drone' && getComputedStyle(e).display==='none'),
+    'Exit drone returns to the same first-person view on touch');
+  console.log('Mobile drone joystick, rocker, swipe look and exit OK');
   await page.tap('#perspective');
   await click('#guided'); await click('#tour-pause');
   await frame(); await snapshot('mobile-guide');

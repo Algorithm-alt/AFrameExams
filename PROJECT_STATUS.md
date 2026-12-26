@@ -1,6 +1,167 @@
-# Project Status — ALGORITHM HAVEN RESORT
+# Project Status — ALGORITHM OASIS RESORT
 
-Milestone 4 implemented and checked locally on 24 December 2026 using XAMPP Apache and headless Chrome. The intended project URL is now `http://localhost/AFrameExams/`; rerun QA after the local web root is mapped to that path. The third-person chase camera was refined later the same day (below). Development continues; no final deployment has started.
+Milestone 4 implemented and checked locally on 24 December 2026 using XAMPP Apache and headless Chrome. The intended project URL is now `http://localhost/Examination/`; rerun QA after the local web root is mapped to that path. The third-person chase camera was refined later the same day (below). Development continues; no final deployment has started. **Current build: 4.8.0** (26 December 2026); the build numbers in the sections below record the milestone each change shipped in.
+
+## Drone / aerial free camera (26 December 2026, build 4.8.0)
+
+A third camera mode for viewing the resort from the air. It runs on its own rig, `#drone-rig > #drone-camera`, a sibling of the guest's `#camera-rig`. The guest's `resort-walk`, `GuestCamera` and `#camera` are not repurposed, and exactly one A-Frame camera is active at any time.
+
+### Controls
+| Action | Desktop | Touch |
+| --- | --- | --- |
+| Enter / exit | F, or the drone button beside the perspective switch. Esc also exits. | The drone button in the top bar, which reads **Exit drone** while flying |
+| Fly | W / S forward and back, A / D strafe (arrow keys too). Travel is level: looking down never loses height. | Lower-left joystick |
+| Climb / descend | Space / Ctrl. C also descends (see Limitations). | ▲ / ▼ rocker on the right (press and hold) |
+| Faster | Hold Shift (×2.2) | Push the joystick to its edge |
+| Speed level | `[` and `]`, or select the speed chip: Slow 3, Normal 6, Fast 10, Very fast 16 m/s. Each flight starts at Normal. | The speed chip |
+| Look | Mouse look (click the scene) or drag. Pitch is limited to about +20° / −85°; the horizon never rolls. | Swipe the scene |
+| Zoom | Mouse wheel (Ctrl+wheel too): 25–75° field of view in 5° steps | Not available (pinch zoom deferred) |
+
+The heads-up display shows an "Aerial view" status pill (altitude and the speed chip), a key reminder on desktop and light viewfinder corners. It uses the existing forest, gold, ivory and teal palette. While flying, the guest-only controls (perspective switch, action button, reticle, hover tooltips) are hidden or disabled.
+
+### Behaviour
+- **Entering:** the drone starts exactly at the guest's current lens (position, heading, pitch and field of view), then rises 3 m over 1 s with an eased take-off. Vertical input or a ceiling ends the take-off early; it is skipped under reduced motion. The guest stops where it stands (its input and horizontal momentum are cleared; a hop in progress still lands) and stays visible. Its heading, perspective, zoom and look are not touched.
+- **Exiting** (F, Esc, the button): a short fade, then the guest camera returns to exactly the previous first- or third-person view. Fog, the cursor raycaster and the HUD are restored.
+- **Facility buttons, the arrival button, markers and the guided tour** use the existing navigation. While flying, the teleport hands the view back to the guest inside the existing teleport fade, then arrives normally; there is no separate drone teleport. Starting the drone ends a guided tour; leaving the tour while flying lands first.
+- **Flight:** fixed 1/120 s steps (frame time capped at 80 ms) with eased acceleration (about 0.9 s to 90%) and firmer braking (about 1.3 s to rest), so direction changes stay smooth.
+- **Limits:** at least 1.2 m above the floor below, a 90 m ceiling, and a boundary 20 m beyond the landscaped grounds (x −105…115, z −122…102). Soft cushions slow the drone before each limit.
+- **Obstacles:** a 0.45 m collision sphere against the same indexed world boxes the guest uses: walls, roofs, columns, palm trunks, lamp posts and door leaves. Boundary-tree canopies and a small core in each palm crown are solid too. The drone looks ahead and brakes before structures, slides along surfaces, never moves deeper into one, and can always back out if it starts touching one. Palm fronds around the lens fade instead of blocking. Above 13 m nothing can be hit, so no collision queries run.
+- **Fog** opens up with altitude (at 90 m: near about 141 m, far about 313 m, versus 76 / 235 m on the ground) so the whole resort reads from above. The edge of the 700 m ground plane always stays in full fog. The original fog values return on exit. Lighting, shadows and scenery are unchanged.
+- **Comfort:** look smoothing follows the existing comfort setting (Off is direct) and look sensitivity applies. The five comfort settings and their storage keys are unchanged, and first- and third-person comfort behaviour is unchanged.
+- **Keyboard isolation:** while flying, guest keys (Space jump, E, V) do nothing, and Ctrl+A / S / D / C / Space / arrows are held back from the browser. Ctrl+W cannot be intercepted in Chrome, so closing the tab while flying asks for confirmation (`beforeunload`).
+
+### Changes
+| File | Change |
+| --- | --- |
+| `js/drone.js` (new) | `drone-flight` component and the `Resort.drone` API (`active`, `enter`, `exit`, `toggle`, `setInput`, `setLift`, `setLevel`, `step`, `state`, `limits`). Flight model, limits, collision, fog, HUD, the `resort-drone` event and the tab-close guard. |
+| `js/player.js` | `solidDepth()` (sphere overlap with indexed boxes, door leaves, canopies and palm-crown cores), `fadePalms()` and a canopy index built in `indexWorld`. `approach()` was factored out of `fadeOccluders` with the same behaviour. `GuestCamera` forwards look and wheel input to the drone while it flies, makes no picks and does not move its lens. |
+| `js/navigation.js` | `resort-walk` ignores keys while the drone flies. |
+| `js/scene.js` | Adds `#drone-rig` / `#drone-camera` (`active: false`, `far: 900`). Disables A-Frame's F-to-enter-VR keyboard shortcut (VR is not offered); it pinned the canvas over the HUD after F. |
+| `js/ui.js` | The joystick steers the drone while flying; the Esc chain exits the drone; leaving the tour resets the drone. |
+| `js/main.js` | Loads `js/drone.js` after `js/player.js` (18 local files). |
+| `index.html`, `css/resort.css`, `css/responsive.css` | Drone button, HUD, viewfinder, touch altitude rocker, "F · Drone" in the control hint, a Tour guide entry and responsive rules. |
+| `tools/qa.js` | Desktop and mobile drone checks (see Verification). |
+| Cache-busting | Build `?v=4.8.0`. |
+
+### Limitations
+- Ctrl+W (descend while flying forward) closes the tab in Chrome and cannot be blocked; the page asks for confirmation, and C is offered as an alternative descend key.
+- During mouse look, the first Esc only releases the cursor (the existing pointer-lock guard), so a second Esc or F is needed to land.
+- Ctrl+F still opens the browser's find bar, and Ctrl+C does not copy while flying, because C descends.
+- Pinch zoom on touch screens is deferred; touch zoom is not available in drone view. Ctrl+wheel over the on-screen controls, rather than the scene, zooms the page.
+- Collision is approximate (boxes and spheres from the shared index): small decorations and individual fronds are not solid, and sloped hip roofs collide as their bounding boxes.
+- Pressing F within 180 ms of choosing a facility cancels that jump (the teleport and the landing share one fade timer); the drone still lands cleanly.
+- Real pointer lock, physical touch devices and the operating-system reduced-motion setting were not tested manually; headless QA stubs pointer lock and emulates touch and the media preference.
+
+### Verification
+- `node --check` passed for `js/drone.js`, `js/player.js`, `js/navigation.js`, `js/ui.js`, `js/scene.js`, `js/main.js` and `tools/qa.js`.
+- **New `tools/qa.js` checks, desktop** (after the 3D picking section). They run in real time unless marked otherwise:
+  - F enters on the drone lens: camera handed over, HUD shown, cursor raycaster off, perspective switch disabled. The take-off starts at the guest lens and climbs exactly 3 m.
+  - Space, E and V do nothing to the guest while flying. W and Space move only the drone, and the guest stays exactly in place, grounded and visible.
+  - Mouse drag and the wheel change only the drone's yaw and zoom; the guest's yaw and zoom are unchanged.
+  - The `[` / `]` keys and the speed chip change the level. Ctrl shortcuts are prevented, and the tab-close guard is active while flying and removed after landing.
+  - F returns to third person with an identical pose (position, yaw, pitch, zoom, body heading and lens) and restores the fog and cursor exactly. Esc returns to the same first-person eye (within 1e-6 m, bob off), and V still switches afterwards.
+  - Entering while walking stops the guest at once, holds it there and leaves it at rest after landing.
+  - Deterministic fixed steps on a paused scene: level speeds 3 / 6 / 10 / 16 m/s, Shift 13.2 m/s, 0.88 s to 90% and 1.28 s to rest, and level flight while looking down. Space climbs and Ctrl and C descend equally (±6.81 m in 2 s). The ceiling holds at 90 m, the floor at 1.2 m above the ground (1.29 m over the plaza) and the boundary at x = 115. Pitch is limited to +0.35 / −1.48 rad, zoom to 25–75°, and roll stays 0.
+  - Obstacles: the drone stops in front of the reception colonnade (z 22.28), on the roof (7.84 m), at a palm trunk (0.77 m gap) and at a boundary-tree canopy, with zero penetration throughout. Starting 0.43 m into a structure, it backs out.
+  - Fog at 90 m is 141 / 313 m, restored to 76 / 235 m exactly. The take-off is at 1.5 m after 0.5 s and 3 m at 1 s.
+  - The Pool button while flying lands the guest at the pool view with the guest camera, cursor and fog restored. The Arrival button also returns to the guest. Starting the drone ends a guided tour.
+  - Reduced motion: no take-off climb, and smoothing Off makes look direct.
+- **New checks, mobile** (390×844 touch): the button reads "Exit drone" and shows its label. The rocker is shown; the action button and key hint are hidden. Nothing overflows and the controls don't overlap. The joystick flies forward, a swipe turns, the rocker climbs and descends and releases to zero, and the guest stays put. "Exit drone" returns to the same first-person view.
+- **Full `node tools/qa.js` runs on the final code (build 4.8.0), in order:**
+
+  | Run | Result | Cause |
+  | --- | --- | --- |
+  | 1 | Fail | New take-off check sampled the start height one frame late. Test fixed; the check is now stricter (exact 3 m from the recorded start). |
+  | 2 | Fail | Existing check `qa.js:280` (guest stops after releasing W) timed out with the CPU at about 96% from other desktop applications. |
+  | 3 | Fail | Existing fade check `qa.js:1281`: only 12 frames in 700 ms, so no frame landed inside the 180 ms fade. In isolation the same measurement passed 22 / 22 (normal, reduced motion and after a flight). |
+  | **4** | **PASS** | Exit 0, 217 s |
+  | 5, 6 | Fail | Existing landing-page link check `qa.js:47` (3 s hash wait), a known load-sensitive check that runs before the tour and the drone script load. An isolated replay passed 18 / 18 links twice. |
+  | **7** | **PASS** | Exit 0, 229 s |
+  | 8 | Fail | After the release-review edits (the HUD hint now lists C; documentation). Same landing-page link check `qa.js:47`, after 9 s. A diagnostic copy of the suite, logging each link, then passed that loop 3 / 3; this check also failed intermittently on 24 Dec 2026, before the drone work (see `HANDOVER.md`). |
+  | **9** | **PASS** | Exit 0, 286 s, on the final files after the release-review edits |
+
+  Three of the nine runs passed; the suite did not pass every run. All existing first- and third-person, chase-camera, comfort, guided-tour, website and mobile checks passed in runs 4, 7 and 9. The HUD hint change was also checked on its own: the text includes "Ctrl / C · Down", it fits without overlap at 1280, 1024, 900, 820 and 700 px wide, it stays hidden on touch screens, and there were no console errors. The drone work changed no existing assertion: compared with the snapshot taken before it, `tools/qa.js` has 233 added lines and none removed. Earlier adjustments, made before the drone work, are listed under "Earlier QA adjustments" below.
+- All three passing runs report "Cache-busting: 18 local files at v=4.8.0".
+- **Separate browser probes**, also re-run on the final code (no errors):
+  - the three-mode cycle F / V / Esc;
+  - stubbed pointer-lock look with no picking;
+  - the help dialog pausing flight;
+  - leaving the tour while flying, then re-entering;
+  - resizing while flying (correct guest aspect afterwards);
+  - desktop and mobile screenshots of the HUD, low and at the 85 m overview.
+- **Not yet verified:**
+  - manual flight feel in a real browser;
+  - real pointer lock;
+  - physical touch devices;
+  - the real `beforeunload` prompt on Ctrl+W.
+
+### Earlier QA adjustments (made before the drone work; approved 26 December 2026)
+These `tools/qa.js` changes relative to commit `323f557` were already in the working tree before the drone work began. Commit `323f557` already contains the first-person movement code (`FIRST = {walk: 1.9, run: 4.3, side: 0.85, back: 0.70, accel: 16, …}` in `js/navigation.js`; the commit before it had 1.6 / 4.0 m/s, side 0.9, back 0.72, accel 10). However, its `tools/qa.js` still expected the old values, and the working-tree changes bring the tests back in line with the committed behaviour. Each change follows a documented first-person behaviour (refinement 4: view-relative speeds, idle breathing, eased look and an always-visible reticle). The table lists them with their rationale, checked against the current constants.
+
+| Check | Before → now | Rationale |
+| --- | --- | --- |
+| First-person eye height, stationary (`qa.js` ~318, ~745, ~1308) | ±1 mm → ±6 mm | Idle breathing moves the eye by up to ±4 mm vertically (`IDLE.rise = 0.004` in `js/player.js`), so a 1 mm tolerance fails at random phases. 6 mm covers the sway with margin. The sway itself is bounded separately by the deterministic "Subtle idle sway" check (0.002–0.013 m). |
+| First-person speeds (`qa.js` ~752) | W 1.6, S 1.152, A/D 1.44, Shift+W 4.0 → W 1.9, S 1.33, A/D 1.615, Shift+W 4.3 m/s | Expected values updated to the new speeds: walking 1.9, running 4.3, strafing 85% and backpedalling 70% of walking. Not a tolerance change. |
+| First-person speed tolerance (`qa.js` ~761) | ±0.010 → ±0.015 m/s | The end speed is read in real time after 1.3 s, under frame-capped physics with the corner assist active. At the higher 4.3 m/s target, 0.015 is 0.35% of the speed, proportionally about the same margin the old 0.010 gave at 4.0 m/s (0.25%) plus allowance for frame quantisation. This rationale is reconstructed from the code; the original session left no note. |
+| Acceleration ramp floor (`qa.js` ~762) | > 60 ms → > 55 ms | First-person acceleration is 16 m/s² (10 before commit `323f557`). Backpedalling reaches 90% of 1.33 m/s after about 75 ms in simulation, and real-time frame sampling can read it about 15 ms early, so 60 ms risked false failures. 55 ms still rejects an instant (unsmoothed) start; the 700 ms ceiling is unchanged. Rationale reconstructed from the code. |
+| Camera bob (`qa.js` ~766) | walk < 0.035 → < 0.040 m; run < 0.06 → < 0.07 m; run > walk → run > 1.5 × walk | Distance-driven bob (`BOB.walk = 0.016`, `BOB.run = 0.030` amplitude) measures about 0.032 / 0.059 m peak-to-peak (deterministic results), which left only 3 mm / 1 mm under the old caps. The caps rose by 5 / 10 mm. The walk/run relation became stricter (at least 1.5×). |
+| Villa doorway turn (`qa.js` ~822–826) | heading read immediately → heading read after the look filter settles | Light look smoothing trails a moving turn by a few frames, so the instantaneous yaw was not yet the target. The check now waits until `yaw` is within 0.01 rad of `yawTarget`; the 0.02 rad heading tolerance is unchanged. |
+| Switching while moving (`qa.js` ~830–865) | keys pressed from Node → held and dispatched inside the page | Round-trip latency let the guest brake between samples. The rewrite is stricter: it adds checks that the V switch eases (at least 2 blend frames each way), never travels backwards and covers more than 2.2 m. |
+| Reticle in first person (`qa.js` ~1107) | "shown only during mouse look" → "visible in first person" | Design change (README): a faint reticle is always shown in first person. The faint, bright and gold states are still checked separately ("Reticle states"). |
+
+### Retained earlier fixes (approved 26 December 2026)
+Both predate the drone work and are kept as they are:
+- `js/components.js` (`door-interaction`): the quick bounds test before the precise door-leaf contact test now uses the same 5.5 cm contact margin (`radius + 0.055`) as the contact test itself. Previously a body inside that 5.5 cm band could be rejected by the quick test and slip into the leaf edge. The villa door QA (walking through the Garden Villa doorway, sliding along the open leaf) passes.
+- `js/interactions.js`: the gold "selectable" reticle state (`aim-hover`) is applied only during first-person mouse look, where the centre ray is what selects. An unlocked mouse hovering the scene no longer marks the centre reticle.
+
+### Deferred decisions (recorded 26 December 2026, not implemented)
+- Third-person mode is kept.
+- First-person mode will later return to conventional A-Frame navigation.
+- Walking and running speeds will later be increased.
+
+Each needs its own task and QA review. Build 4.8.0 does not change first-person behaviour, speeds or the third-person design.
+
+## Reduced-motion accessibility (26 December 2026, build 4.7.0)
+
+A read-only audit measured every camera, interface and scene animation with `prefers-reduced-motion` set to `reduce` and to `no-preference`. Bob, look smoothing, the perspective switch, slideshow autoplay and CSS transitions already responded to the preference. Sprint field-of-view widening, the third-person sprint pull-back and the landing dip did not, and the global reduced-motion CSS rule turned the teleport fade into a hard black cut. This build fixes those; the other findings are listed under "Not changed".
+
+### Comfort settings (Tour guide → Comfort)
+Five settings, each saved under its own `ah-camera-*` key in `localStorage`. A setting with no saved value follows the operating-system preference, including live changes; an explicit choice is kept when the preference changes. **Reset comfort settings** clears all five keys and applies the defaults for the current preference.
+
+| Setting | Storage key | Default | Default with reduced motion |
+| --- | --- | --- | --- |
+| Gentle walking bob | `ah-camera-bob` | On | Off |
+| Look sensitivity | `ah-camera-sensitivity` | 1.0× | 1.0× |
+| Look smoothing | `ah-camera-smoothing` | Light | Off |
+| Instant perspective switch | `ah-camera-instant` | Off | On |
+| **Sprint view widening and landing dip** (new) | `ah-camera-effects` | On | Off |
+
+### Changes
+| Area | Change |
+| --- | --- |
+| Sprint view widening and landing dip (`js/player.js`, `index.html`) | New fifth comfort setting, implemented like the other four (`setEffects()`, `comfortDefaults()`, `loadComfort()`, `syncComfortUI()`, `applyReducedMotion()`; checkbox `#camera-effects`). When off: the first-person sprint FOV stays at 70° (otherwise up to 73.4°), the third-person sprint FOV stays at 62° (otherwise 66.0°), the third-person camera stays at 4.0 m (otherwise 4.3 m), and landing has no dip (otherwise about 5-8 cm). When on, behaviour is identical to build 4.6.0. Walking and running speeds, jump physics and arc, collisions, the stair eye spring, third-person auto-follow, boom and obstruction handling and the perspective switch are unchanged in both states. |
+| Teleport fade (`css/responsive.css`) | The reduced-motion rule `*{transition:none!important}` removed the veil's 0.17 s fade, so facility jumps and guided-tour stops cut to full black for about 180 ms. `#fade-veil{transition:opacity .17s!important}` exempts the veil, so it fades gently under reduced motion too. All other transitions, including the 1.2 s slideshow crossfade, stay disabled. |
+| Landing slideshow (`js/ui.js`, unchanged) | Autoplay (every 3 s) stops under reduced motion and resumes when the preference is turned off, live; the crossfade is disabled under reduced motion. This behaviour already existed and is now covered by QA. |
+| Cache-busting (`index.html`) | Build `?v=4.7.0`. All 17 local stylesheets and scripts (8 in `index.html`, 9 engine scripts through `js/main.js`) load at the new version. |
+
+### Not changed (audit findings kept by design or deferred)
+- Kept: the stair eye-height easing (it prevents a 0.2 m jolt per tread), the third-person guest lean in turns (it rolls the character, not the camera), ambient scenery motion (palm sway, clouds, fountains, water, fans, day-night cycle) and functional feedback (door swing, service bell, guest animation).
+- Deferred: holding the navigation markers still under reduced motion (optional), and an opt-out for third-person automatic camera follow, which needs a design decision because it changes verified chase-camera behaviour.
+
+### Verification
+- `node --check` passed for `js/player.js`, `js/ui.js` and `tools/qa.js`.
+- New `tools/qa.js` checks:
+  - all five comfort defaults in both modes, toggle and save, explicit choices kept across preference changes, untouched settings following them, and reset in both modes;
+  - with camera effects off: sprint FOV 70° (first person) and 62° (third person), 4.0 m camera distance, no landing dip, and unchanged run speed, jump arc and 1.64 m landing eye height;
+  - the teleport fade runs a 170 ms opacity transition under both preferences;
+  - slideshow autoplay stops and restarts with live preference changes.
+- **Latest full `node tools/qa.js` run at build 4.7.0: PASS** (236 s, exit 0), including the check that all 17 local files load at `v=4.7.0`. A separate browser check confirmed all 17 requests returned HTTP 200 at the new version with no console errors, and that the served code contains the new setting and the fade exemption.
+- Before the version bump, five full runs were made: two passed. The first failure was the new fade check, which sampled opacity once per frame and missed the peak at about 23 fps; it now reads the CSS transition directly. The other two failures were existing real-time tests ("Switching while moving keeps travelling forward" and "First-person stair climb is smooth") while the machine was under load: physics caps each frame at 80 ms, so slow frames shorten travel and enlarge per-frame eye steps. Neither test touches the changed code path, and both assertions were left unchanged.
+- **Not yet verified:** a manual check with the operating-system reduced-motion setting in a real browser.
+
+## Rebrand - ALGORITHM OASIS RESORT (26 December 2026, build 4.6.0)
+
+The project was renamed from ALGORITHM HAVEN RESORT to **ALGORITHM OASIS RESORT** (short name ALGORITHM OASIS, tagline "Where Luxury Meets Tranquility."). Branding only: page title, description metadata, header, hero, footer, loading screen, completion message, reception greeting, facility text, enquiry subject, documentation, and eleven regenerated sign textures (entrance logo and gate, pool and villas signs, resort directory, conference screen and five information boards). Layouts, colours, models, camera, movement, collision and interaction logic are unchanged. Technical identifiers such as `haven.svg`, `art-haven.png`, the `artHaven` material and the `ah-camera-*` storage keys keep their names.
 
 ## Milestone 4 refinement 4 — first-person polish (25 December 2026, build 4.4.0)
 
@@ -32,7 +193,7 @@ Milestone 4 implemented and checked locally on 24 December 2026 using XAMPP Apac
 | Levels | `collider-box` has a vertical extent (`y0`, default −1; `y1`, default 3.4), so existing colliders are unchanged. Upstairs colliders use 3–9 m. `collides(x,z,r,y)`, `groundAt(x,z,y)` and `headroom(x,z,y)` evaluate at the guest's height. Floors are reachable only within one 0.45 m step. Walking down holds the guest on each tread instead of hopping. `buildWorld` returns the explicit `walkable` floors and lamp `poles`. |
 | Fitness centre | New presets: mid-grey `gymFloor`, teal `gymLane` training zones, a teal-blue `gymWall` feature wall, brushed-steel `gymFrame`, near-black `gymPad` and teal `gymAccent` consoles. Frames are about 2× the floor's luminance; pads are about 15× darker. Previously, dark frames sat on a dark rubber floor. |
 | Street lighting | 24 lamp posts, 3.6 m tall, run along the entrance road, plaza, side paths, promenade, garden, villa walk and forecourt, conference, fitness, restaurant and pool approaches. Each has a glowing globe and an additive pool of light on the ground. Both fade in through dusk in `day-night-cycle`. All parts are batched, and three extra point lights cover the longest stretches. Posts are solid (0.34 m collider); the camera slides around them like palm trunks. |
-| Cache-busting | Build `?v=4.3.0`. `tools/qa.js` accepts a `QA_URL` override (default `http://localhost/AFrameExams/`). |
+| Cache-busting | Build `?v=4.3.0`. `tools/qa.js` accepts a `QA_URL` override (default `http://localhost/Examination/`). |
 
 QA additions: climb to the landing, enter the bedroom, reach the balcony through the doorway (the rail holds), walk back down; balustrade blocks side entry; per-level collider and floor checks; 24 lamps lit with visible ground glow at night and off by day; posts solid; gym luminance contrast.
 

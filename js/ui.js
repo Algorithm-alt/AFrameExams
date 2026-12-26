@@ -77,6 +77,8 @@
     }
   }
   function exit() {
+    // Leave the tour in guest view, so the next entry starts from the guest camera.
+    R.drone?.exit({instant:true,quiet:true});
     R.navigation.stopGuidedTour();
     clearTimeout(fadeTimer);
     $('fade-veil').classList.remove('active');
@@ -207,21 +209,26 @@
     $('interact').onclick=()=>R.interactions.useNearby();
     const pad=$('touch-pad'), stick=pad.firstElementChild;
     let pointer=null, cx,cz,radius;
+    // The same joystick walks the guest or, in drone mode, flies the drone.
+    const steerInput=(x,y)=>R.drone?.active ? R.drone.setInput(x,y) : walk()?.setVirtualInput(x,y);
     function steer(e) {
       if(pointer!==e.pointerId) return;
       const dx=e.clientX-cx, dy=e.clientY-cz;
       const distance=Math.hypot(dx,dy), scale=Math.max(radius,distance);
       const x=dx/scale,y=dy/scale;
       stick.style.transform=`translate(${x*radius}px,${y*radius}px)`;
-      if(distance<radius*.12) walk()?.setVirtualInput(0,0);
-      else walk()?.setVirtualInput(x,-y);
+      if(distance<radius*.12) steerInput(0,0);
+      else steerInput(x,-y);
     }
     function releaseStick(e) {
       if(e.pointerId!==undefined && pointer!==e.pointerId) return;
       pointer=null;
       stick.style.transform='';
       walk()?.setVirtualInput(0,0);
+      R.drone?.setInput(0,0);
     }
+    // Switching modes mid-drag releases the stick, so no input carries over.
+    document.addEventListener('resort-drone',()=>releaseStick({}));
     pad.onpointerdown=e=>{
       if(pointer!==null || blocked()) return;
       const rect=pad.getBoundingClientRect();
@@ -236,6 +243,7 @@
     window.addEventListener('keydown',e=>{
       if (e.key!=='Escape' || help.open) return;
       if (tour.hidden) $('primary').onclick();
+      else if (R.drone?.active) R.drone.exit();
       else if (R.navigation?.isTourActive()) R.navigation.stopGuidedTour();
       else if (!panel.hidden) closeInfo();
       else if (!$('lighting').hidden) lighting(false);

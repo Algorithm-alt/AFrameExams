@@ -1,5 +1,5 @@
 /*
- * ALGORITHM HAVEN RESORT - procedural GLB model generator.
+ * ALGORITHM OASIS RESORT - procedural GLB model generator.
  *
  * Builds original, low-poly, vertex-coloured models and writes binary glTF 2.0 files.
  * No external libraries are required.

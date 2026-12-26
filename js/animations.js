@@ -1,5 +1,5 @@
 /*
- * ALGORITHM HAVEN RESORT - animation components & environment director.
+ * ALGORITHM OASIS RESORT - animation components & environment director.
  *
  * Components: fountain-jet, cloud-drift, pulse-animation.
  * Director:   UI hooks for the day/night cycle.

@@ -1,5 +1,5 @@
 /*
- * ALGORITHM HAVEN RESORT - contact display and local enquiry workflow.
+ * ALGORITHM OASIS RESORT - contact display and local enquiry workflow.
  *
  * Local drafts only. The submit handler is the integration point for a future service.
  */
@@ -76,7 +76,7 @@
 
   function plainText(values) {
     return [
-      'Algorithm Haven Resort — Guest enquiry (not a reservation)',
+      'Algorithm Oasis Resort — Guest enquiry (not a reservation)',
       `Type: ${typeLabel(values.type)}`,
       `Name: ${values.name}`,
       `Email: ${values.email}`,

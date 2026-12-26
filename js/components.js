@@ -1,5 +1,5 @@
 /*
- * ALGORITHM HAVEN RESORT - custom A-Frame ECS components.
+ * ALGORITHM OASIS RESORT - custom A-Frame ECS components.
  *
  * Components registered here:
  *   shared-material      reuse a small cache of THREE materials (performance)
@@ -672,18 +672,20 @@
       this.collider.touches = (x,z,radius) => {
         const angle=this.el.object3D.rotation.y;
         const dx=x-pos.x, dz=z-pos.z;
-        if (Math.abs(dx)>this.data.width+radius || Math.abs(dz)>this.data.width+radius) return false;
+        const limit=radius+.055, reach=this.data.width+limit;
+        if (Math.abs(dx)>reach || Math.abs(dz)>reach) return false;
         const cs=Math.cos(angle), sn=Math.sin(angle);
         const along=Math.max(0,Math.min(this.data.width,dx*cs-dz*sn));
-        return (dx-along*cs)**2+(dz+along*sn)**2 < (radius+.055)**2;
+        return (dx-along*cs)**2+(dz+along*sn)**2 < limit*limit;
       };
       this.collider.push = (x,z,radius) => {
         const angle=this.el.object3D.rotation.y;
         const dx=x-pos.x, dz=z-pos.z;
-        if (Math.abs(dx)>this.data.width+radius || Math.abs(dz)>this.data.width+radius) return null;
+        const limit=radius+.055, reach=this.data.width+limit;
+        if (Math.abs(dx)>reach || Math.abs(dz)>reach) return null;
         const cs=Math.cos(angle), sn=Math.sin(angle);
         const along=Math.max(0,Math.min(this.data.width,dx*cs-dz*sn));
-        const ox=dx-along*cs, oz=dz+along*sn, d=Math.hypot(ox,oz), limit=radius+.055;
+        const ox=dx-along*cs, oz=dz+along*sn, d=Math.hypot(ox,oz);
         if (d>=limit) return null;
         if (d>1e-5) return {nx:ox/d,nz:oz/d,depth:limit-d};
         return {nx:sn,nz:cs,depth:limit};   // centre on the leaf line: push perpendicular

@@ -3,6 +3,9 @@
   'use strict';
   const T=A.THREE, clamp=T.MathUtils.clamp;
   const floors=[], grid=new Map(), doors=[], palms=[];
+  // Boundary-tree canopies (large foliage spheres). Only the drone treats them as
+  // solid; the guest camera index above never sees them.
+  const canopies=new Map();
   const cell=x=>Math.floor(x/8);
   const key=(x,z)=>x*128+z;
   const unit=new T.Box3(new T.Vector3(-.5,-.5,-.5),new T.Vector3(.5,.5,.5));
@@ -36,9 +39,12 @@
   // First-person eye. The lens sits at the head: 1.64 m above the feet and 8 cm
   // forward. Height follows the feet on a critically damped spring (stiff on the
   // ground, stiffer in the air) so stair treads, step-downs and jumps ease instead
-  // of snapping; a landing adds a short downward dip. Lag is bounded.
+  // of snapping; lag is bounded. A landing adds a short, separate critically
+  // damped dip (peak ~5 cm for a jump, recovering in about 0.2 s) so it reads as
+  // weight without leaving the resting eye height.
   const EYE_FORWARD=.08;
-  const EYE_SPRING={ground:17,air:42}, EYE_LAG={low:-.32,high:.28}, EYE_KICK=2.0;
+  const EYE_SPRING={ground:24,air:54}, EYE_LAG={low:-.24,high:.2};
+  const DIP_SPRING=20, DIP_KICK=2, DIP_MAX=8;
   // Distance-driven camera bob, per step: vertical half amplitude, sideways sway
   // share, step length (metres) walking and running. No roll and no pitch nod.
   const BOB={walk:.016,run:.030,sway:.5,step:.74,stepRun:1.25};
@@ -49,7 +55,7 @@
   // First-person look follows the raw mouse/touch target through a short
   // exponential filter. Off = direct, light = 32/s (about 30 ms), standard = 16/s.
   const LOOK_SMOOTH={off:0,light:32,standard:16};
-  const SETTING={bob:'ah-camera-bob',sensitivity:'ah-camera-sensitivity',smoothing:'ah-camera-smoothing',instant:'ah-camera-instant'};
+  const SETTING={bob:'ah-camera-bob',sensitivity:'ah-camera-sensitivity',smoothing:'ah-camera-smoothing',instant:'ah-camera-instant',effects:'ah-camera-effects'};
   function prefersReduced() {return !!window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;}
   function storedSetting(key) {try {return localStorage.getItem(key);} catch {/* storage unavailable */ return null;}}
   function storeSetting(key,value) {try {localStorage.setItem(key,value);} catch {/* storage unavailable */}}
@@ -57,17 +63,20 @@
   // Defaults follow the OS reduced-motion preference; explicit choices are kept.
   function comfortDefaults() {
     const reduce=prefersReduced();
-    return {bob:!reduce,sensitivity:1,smoothing:reduce?'off':'light',instant:reduce};
+    // effects: sprint view widening (first and third person) and the landing dip.
+    return {bob:!reduce,sensitivity:1,smoothing:reduce?'off':'light',instant:reduce,effects:!reduce};
   }
   function loadComfort() {
     const d=comfortDefaults();
     const bob=storedSetting(SETTING.bob), smooth=storedSetting(SETTING.smoothing), instant=storedSetting(SETTING.instant);
+    const effects=storedSetting(SETTING.effects);
     const sensitivity=parseFloat(storedSetting(SETTING.sensitivity));
     return {
       bob:bob==='on'?true:bob==='off'?false:d.bob,
       sensitivity:Number.isFinite(sensitivity)?clamp(sensitivity,.5,2):d.sensitivity,
       smoothing:smooth&&smooth in LOOK_SMOOTH?smooth:d.smoothing,
       instant:instant==='on'?true:instant==='off'?false:d.instant,
+      effects:effects==='on'?true:effects==='off'?false:d.effects,
     };
   }
 
@@ -89,7 +98,7 @@
   // Villa's upper floor and balcony). `poles` lists isolated street-lamp posts: like
   // palm trunks, the lens slides around them instead of popping the boom in and out.
   function indexWorld(batches,walkable=[],poles=[]) {
-    grid.clear(); floors.length=doors.length=palms.length=0;
+    grid.clear(); canopies.clear(); floors.length=doors.length=palms.length=0;
     for(const {min,max} of walkable) {
       floors.push({min:new T.Vector3(min.x,min.y,min.z),max:new T.Vector3(max.x,max.y,max.z),round:false});
     }
@@ -97,6 +106,22 @@
       addBox(new T.Box3(new T.Vector3(x-r,0,z-r),new T.Vector3(x+r,top,z+r)),false,{x,z,r:r+LENS,bottom:0,top});
     }
     for(const {shape,mat,matrices} of batches.values()) {
+      if(shape==='ball') {
+        // Unit spheres scaled to their radius: keep the large canopies (r >= 1.5 m).
+        for(const matrix of matrices) {
+          const e=matrix.elements, r=Math.hypot(e[0],e[1],e[2]), ry=Math.hypot(e[4],e[5],e[6]);
+          if(r<1.5) continue;
+          const tree={x:e[12],y:e[13],z:e[14],r,ry};
+          for(let x=cell(tree.x-r);x<=cell(tree.x+r);x++) {
+            for(let z=cell(tree.z-r);z<=cell(tree.z+r);z++) {
+              const id=key(x,z);
+              if(!canopies.has(id)) canopies.set(id,[]);
+              canopies.get(id).push(tree);
+            }
+          }
+        }
+        continue;
+      }
       if(!['box','hip','column'].includes(shape) || cameraIgnore.has(mat)) continue;
       for(const matrix of matrices) {
         const bounds=(shape==='column'?round:unit).clone().applyMatrix4(matrix);
@@ -243,12 +268,82 @@
         if(beside<.9) target=.03+(OCCLUDED-.03)*smooth(beside,.3,.9);
         else if(t>0 && t<1 && between<.12) target=OCCLUDED;
       }
-      if(Math.abs(target-palm.fade)<.004) continue;
-      const rate=target<palm.fade?10:5;
-      let fade=snap?target:palm.fade+(target-palm.fade)*(1-Math.exp(-rate*dt));
-      if(Math.abs(fade-target)<.004) fade=target;
-      setFade(palm,fade);
+      approach(palm,target,dt,snap);
     }
+  }
+  // Ease a palm's opacity toward its target: fade out quickly, restore gently.
+  function approach(palm,target,dt,snap) {
+    if(Math.abs(target-palm.fade)<.004) return;
+    const rate=target<palm.fade?10:5;
+    let fade=snap?target:palm.fade+(target-palm.fade)*(1-Math.exp(-rate*dt));
+    if(Math.abs(fade-target)<.004) fade=target;
+    setFade(palm,fade);
+  }
+  // Palm crown geometry, measured once from the loaded model: the trunk top and
+  // the frond spread. tools/build-models.js builds a 7.3 m trunk (crown ~7.18 m).
+  const crownBox=new T.Box3();
+  function crown(palm) {
+    if(palm.crown) return palm.crown;
+    if(!palm.el.getObject3D('mesh')) return null;
+    const o=palm.el.object3D, s=o.scale.y;
+    crownBox.setFromObject(o);
+    palm.crown={x:(crownBox.min.x+crownBox.max.x)/2,y:o.position.y+7.18*s,z:(crownBox.min.z+crownBox.max.z)/2,
+      core:.9*s,spread:.85*Math.max(crownBox.max.x-crownBox.min.x,crownBox.max.z-crownBox.min.z)/2};
+    return palm.crown;
+  }
+  // Drone lens: a palm whose fronds surround the lens, or whose trunk is right
+  // beside it, fades like the chase camera's occluders; all others restore.
+  function fadePalms(point,dt,snap) {
+    for(let i=0;i<palms.length;i++) {
+      const palm=palms[i], c=crown(palm);
+      let target=1;
+      if(c) {
+        const d=Math.hypot(point.x-c.x,(point.y-c.y)*1.4,point.z-c.z);
+        if(d<c.spread) target=.03+(OCCLUDED-.03)*smooth(d,c.core+.3,c.spread);
+        else if(point.y<c.y) {
+          const beside=Math.hypot(point.x-palm.x,point.z-palm.z)-palm.r;
+          if(beside<.9) target=.03+(OCCLUDED-.03)*smooth(beside,.3,.9);
+        }
+      }
+      approach(palm,target,dt,snap);
+    }
+  }
+  // Drone body: the deepest overlap (metres) of a sphere with the indexed
+  // structures (true faces, palm trunks and lamp posts included), door leaves,
+  // boundary-tree canopies and palm crown cores. 0 means clear.
+  const droneLocal=new T.Vector3(), droneInverse=new T.Matrix4();
+  function sphereBox(p,r,min,max) {
+    const x=clamp(p.x,min.x,max.x), y=clamp(p.y,min.y,max.y), z=clamp(p.z,min.z,max.z);
+    const dx=p.x-x, dy=p.y-y, dz=p.z-z, d2=dx*dx+dy*dy+dz*dz;
+    if(d2>=r*r) return 0;
+    if(d2>1e-12) return r-Math.sqrt(d2);
+    return r+Math.min(p.x-min.x,max.x-p.x,p.y-min.y,max.y-p.y,p.z-min.z,max.z-p.z);
+  }
+  function solidDepth(p,r) {
+    let depth=0;
+    const shapes=nearby(p.x,p.z);
+    for(let i=0;i<shapes.length;i++) {
+      const {min,max}=shapes[i].bounds;
+      if(p.y-r<max.y && p.y+r>min.y) depth=Math.max(depth,sphereBox(p,r,min,max));
+    }
+    for(let i=0;i<doors.length;i++) {
+      const {el,local}=doors[i];
+      el.object3D.updateMatrix();
+      droneLocal.copy(p).applyMatrix4(droneInverse.copy(el.object3D.matrix).invert());
+      depth=Math.max(depth,sphereBox(droneLocal,r,local.min,local.max));
+    }
+    for(const tree of canopies.get(key(cell(p.x),cell(p.z))) || empty) {
+      // Squashed spheres: measure in the canopy's unit space, back in metres.
+      const d=Math.hypot(p.x-tree.x,(p.y-tree.y)*tree.r/tree.ry,p.z-tree.z);
+      if(d<tree.r+r) depth=Math.max(depth,tree.r+r-d);
+    }
+    for(let i=0;i<palms.length;i++) {
+      const c=crown(palms[i]);
+      if(!c) continue;
+      const d=Math.hypot(p.x-c.x,p.y-c.y,p.z-c.z);
+      if(d<c.core+r) depth=Math.max(depth,c.core+r-d);
+    }
+    return depth;
   }
 
   A.registerComponent('guest-motion',{
@@ -310,15 +405,22 @@
       this.target=new T.Vector3();
       this.span=new T.Vector3();
       this.drag=null;
+      // The drone controller while drone mode owns the view (js/drone.js), else null.
+      // Look, drag, swipe and wheel input is forwarded to it; the guest camera's own
+      // state is left untouched so the previous perspective returns exactly.
+      this.drone=null;
       // First person: spring eye base (world y of the eye), camera bob, idle sway,
       // smoothed look targets, and the eased V transition (start pose in rig space).
       this.eyeY=0;
       this.eyeV=0;
+      this.dipY=0;
+      this.dipV=0;
       const comfort=loadComfort();
       this.bob=comfort.bob;
       this.sensitivity=comfort.sensitivity;
       this.smoothing=comfort.smoothing;
       this.instantSwitch=comfort.instant;
+      this.effects=comfort.effects;
       this.bobPhase=this.bobAmp=0;
       this.idlePhase=0;
       this.blend=1;
@@ -343,6 +445,7 @@
         sensitivityOut:document.getElementById('look-sensitivity-value'),
         smoothing:document.getElementById('look-smoothing'),
         instant:document.getElementById('camera-instant'),
+        effects:document.getElementById('camera-effects'),
         reset:document.getElementById('comfort-reset'),
       };
       const c=this.controls;
@@ -350,6 +453,7 @@
       if(c.sensitivity) c.sensitivity.addEventListener('input',()=>this.setSensitivity(c.sensitivity.value),{signal});
       if(c.smoothing) c.smoothing.addEventListener('change',()=>this.setSmoothing(c.smoothing.value),{signal});
       if(c.instant) c.instant.addEventListener('change',()=>this.setInstantSwitch(c.instant.checked),{signal});
+      if(c.effects) c.effects.addEventListener('change',()=>this.setEffects(c.effects.checked),{signal});
       if(c.reset) c.reset.addEventListener('click',()=>this.resetComfort(),{signal});
       const motion=window.matchMedia?.('(prefers-reduced-motion: reduce)');
       if(motion) {
@@ -381,6 +485,8 @@
       };
       listen('pointerup',release); listen('pointercancel',release); listen('lostpointercapture',release);
       listen('wheel',e=>{
+        // Drone zoom. Ctrl descends in drone mode, so Ctrl+wheel must not zoom the page.
+        if(this.drone) {e.preventDefault(); if(!R.ui.blocked()) this.drone.zoomBy(Math.sign(e.deltaY)); return;}
         if(this.first || R.ui.blocked() || e.ctrlKey) return;
         e.preventDefault();
         this.zoom=clamp(this.zoom+Math.sign(e.deltaY)*.4,ZOOM.min,ZOOM.max);
@@ -392,7 +498,7 @@
       const swallow=e=>{
         if(!this.locked) return;
         if(e.type==='mousemove') this.look(e.movementX||0,e.movementY||0,MOUSE_GAIN);
-        if(e.type==='mousedown' && e.button===0 && this.first) this.pick();
+        if(e.type==='mousedown' && e.button===0 && this.first && !this.drone) this.pick();
         e.stopPropagation();
       };
       for(const type of ['mousemove','mousedown','mouseup','click','dblclick','pointerdown','pointermove','pointerup','contextmenu']) {
@@ -406,8 +512,8 @@
         document.body.classList.remove('aim-hover');
         if(locked) {
           this.drag=null;
-          if(this.first) this.aim(); else this.park();
-          R.ui.toast(this.first?'Mouse look on · Click to select · Esc releases the cursor':'Mouse look on · Esc releases the cursor');
+          if(this.first && !this.drone) this.aim(); else this.park();
+          R.ui.toast(this.first && !this.drone?'Mouse look on · Click to select · Esc releases the cursor':'Mouse look on · Esc releases the cursor');
         } else this.unlockedAt=performance.now();
       },{signal});
       // Esc only releases the cursor; it must not also leave the tour.
@@ -425,6 +531,7 @@
     // immediately and eases the rendered look toward it in smoothLook().
     look(dx,dy,gain) {
       if(!dx && !dy) return;
+      if(this.drone) {this.drone.look(dx,dy,gain*this.sensitivity); return;}
       this.manual=0; this.turn=0;
       const g=gain*this.sensitivity;
       const [low,high]=this.first?LOOK_RANGE.first:LOOK_RANGE.third;
@@ -464,6 +571,7 @@
       if(c.sensitivity) c.sensitivity.value=String(this.sensitivity);
       if(c.sensitivityOut) c.sensitivityOut.textContent=this.sensitivity.toFixed(1)+'×';
       if(c.instant) c.instant.checked=this.instantSwitch;
+      if(c.effects) c.effects.checked=this.effects;
     }
     setBob(on,persist=true) {
       this.bob=Boolean(on);
@@ -487,6 +595,12 @@
       if(persist) storeSetting(SETTING.instant,this.instantSwitch?'on':'off');
       this.syncComfortUI();
     }
+    // Sprint view widening (FOV and third-person pull-back) and the landing dip.
+    setEffects(on,persist=true) {
+      this.effects=Boolean(on);
+      if(persist) storeSetting(SETTING.effects,this.effects?'on':'off');
+      this.syncComfortUI();
+    }
     // Back to the OS-aware defaults and forget saved overrides.
     resetComfort() {
       for(const key of Object.values(SETTING)) clearSetting(key);
@@ -500,6 +614,7 @@
       if(storedSetting(SETTING.sensitivity)===null) this.sensitivity=d.sensitivity;
       if(storedSetting(SETTING.smoothing)===null) this.smoothing=d.smoothing;
       if(storedSetting(SETTING.instant)===null) this.instantSwitch=d.instant;
+      if(storedSetting(SETTING.effects)===null) this.effects=d.effects;
       this.syncComfortUI();
     }
     cursorEl() {return this.rig.sceneEl.querySelector('[cursor]');}
@@ -547,7 +662,7 @@
       this.run=0;
       this.manual=Infinity;
       this.bobAmp=this.bobPhase=this.idlePhase=0;
-      this.eyeY=0; this.eyeV=0; this.blend=1;
+      this.eyeY=0; this.eyeV=0; this.dipY=0; this.dipV=0; this.blend=1;
       this.guest.object3D.rotation.set(0,this.yaw,0);
       this.update(0,true);
     }
@@ -598,6 +713,8 @@
       this.turn=0;
       this.eyeY=feet.y;
       this.eyeV=0;
+      this.dipY=0;
+      this.dipV=0;
       this.bobAmp=0;
       this.bobPhase=0;
       this.idlePhase=0;
@@ -617,16 +734,18 @@
     // Vertical field of view. Portrait screens widen third person until the
     // horizontal view reaches FOV.minWide, so phones still show the resort around
     // the guest. Sprinting opens the view slightly in both perspectives: +4° in
-    // third person, and +3.5° in first person while running forward.
+    // third person, and +3.5° in first person while running forward. The Camera
+    // effects comfort setting turns the sprint widening off.
     fov(dt,snap) {
       const lens=this.cameraEl.getObject3D('camera');
       if(!lens) return;
-      let fov=FOV.first+FOV.sprintFirst*this.run;
+      const sprint=this.effects?this.run:0;
+      let fov=FOV.first+FOV.sprintFirst*sprint;
       if(!this.first) {
         const deg=T.MathUtils.degToRad, wide=Math.tan(deg(FOV.minWide)/2);
         fov=FOV.third;
         if(Math.tan(deg(fov)/2)*lens.aspect<wide) fov=Math.min(FOV.max,T.MathUtils.radToDeg(2*Math.atan(wide/lens.aspect)));
-        fov+=FOV.sprint*this.run;
+        fov+=FOV.sprint*sprint;
       }
       // During a perspective switch the field of view follows the same eased blend.
       const next=snap?fov:this.blend<1?this.fromFov+(fov-this.fromFov)*smooth(this.blend,0,1):
@@ -637,6 +756,9 @@
     // frame from a world-space lens point so lag and obstacle handling stay exact.
     // vx/vz are the guest's accepted travel velocity in world space.
     update(dt,snap=false,speed=0,vx=0,vz=0) {
+      // The drone camera is rendering: keep the guest visible from the air and leave
+      // the lens, field of view and palm fading to the drone until it hands back.
+      if(this.drone) {this.guest.object3D.visible=true; return;}
       const feet=this.rig.object3D.position;
       const camera=this.camera;
       // First person needs more speed before counting as running (walk 1.9, run 4.3);
@@ -658,7 +780,7 @@
       if(!snap) this.follow(dt,speed,vx,vz);
       const pitch=this.pitch-TILT;
       camera.rotation.set(pitch,this.yaw,0,'YXZ');
-      this.distance+=(this.zoom+ZOOM.sprint*this.run-this.distance)*(snap?1:1-Math.exp(-9*dt));
+      this.distance+=(this.zoom+ZOOM.sprint*(this.effects?this.run:0)-this.distance)*(snap?1:1-Math.exp(-9*dt));
       // Vertical: follow floors and steps smoothly; follow only a third of a hop so
       // jumps read on screen instead of bouncing the whole view.
       const floor=groundAt(feet.x,feet.z,feet.y);
@@ -738,23 +860,26 @@
       const grounded=walk?walk.grounded:true;
       const impact=walk?.landing||0;
       if(walk) walk.landing=0;
-      if(snap) {this.eyeY=feet.y; this.eyeV=0; this.bobAmp=0; this.idlePhase=0;}
+      if(snap) {this.eyeY=feet.y; this.eyeV=0; this.dipY=0; this.dipV=0; this.bobAmp=0; this.idlePhase=0;}
       else if(dt>0) {
-        // Critically damped spring, integrated in short substeps so it is stable at
-        // any frame rate: stair treads, step-downs and jumps ease in and settle.
+        // Critically damped springs, integrated in short substeps so they are stable
+        // at any frame rate: stair treads, step-downs and jumps ease in and settle.
         const w=grounded?EYE_SPRING.ground:EYE_SPRING.air;
         const n=Math.max(1,Math.ceil(dt/(1/120))), h=dt/n;
+        if(impact>1.2&&this.effects) this.dipV-=Math.min(DIP_MAX,impact*DIP_KICK);
         for(let i=0;i<n;i++) {
           const err=this.eyeY-feet.y;
           this.eyeV+=(-w*w*err-2*w*this.eyeV)*h;
           this.eyeY+=this.eyeV*h;
+          // Landing dip returns to zero on its own.
+          this.dipV+=(-DIP_SPRING*DIP_SPRING*this.dipY-2*DIP_SPRING*this.dipV)*h;
+          this.dipY+=this.dipV*h;
         }
-        // Landing adds a short downward impulse; the same spring recovers it.
-        if(impact>1.2) this.eyeV-=Math.min(EYE_KICK,impact*.55);
         // Bound the lag so a long fall cannot leave the eye far from the body.
         const lag=this.eyeY-feet.y;
         if(lag>EYE_LAG.high) {this.eyeY=feet.y+EYE_LAG.high; if(this.eyeV>0) this.eyeV=0;}
         else if(lag<EYE_LAG.low) {this.eyeY=feet.y+EYE_LAG.low; if(this.eyeV<0) this.eyeV=0;}
+        if(Math.abs(this.dipY)<1e-5&&Math.abs(this.dipV)<1e-4) {this.dipY=0; this.dipV=0;}
       }
       // Bob amplitude fades in with walking pace and grows toward a run; the phase
       // advances with distance travelled, so it never runs while blocked by a wall.
@@ -773,7 +898,7 @@
       // Forward is -Z of the yaw; sway runs along the right vector (cos, -sin).
       camera.position.set(
         -sin*EYE_FORWARD+cos*sway,
-        this.eyeY-feet.y+R.navigation.EYE_HEIGHT+rise,
+        this.eyeY-feet.y+R.navigation.EYE_HEIGHT+rise+this.dipY,
         -cos*EYE_FORWARD-sin*sway
       );
     }
@@ -801,5 +926,5 @@
       if(this.first&&this.locked) this.aim();
     }
   }
-  R.player={GuestCamera,indexWorld,groundAt,headroom,clearance};
+  R.player={GuestCamera,indexWorld,groundAt,headroom,clearance,solidDepth,fadePalms};
 })(window.Resort,window.AFRAME);

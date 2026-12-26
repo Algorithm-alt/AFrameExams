@@ -1,7 +1,7 @@
-# ALGORITHM HAVEN RESORT — Development Plan
+# ALGORITHM OASIS RESORT — Development Plan
 
 > Interactive virtual tourist resort built with A-Frame 1.7.0 (WebXR) for the practical examination.
-> Project root: `C:\xampp\htdocs\AFrameExams` — local URL: `http://localhost/AFrameExams/`
+> Project root: `C:\xampp\htdocs\Examination` — local URL: `http://localhost/Examination/`
 
 ## 1. Starting Point (Inspection Result)
 
@@ -47,6 +47,7 @@ js/scene.js           Scene creation, sky, lighting, world assembly, player and 
 js/animations.js      fountain-jet, cloud-drift, pulse-animation components + environment director
 js/navigation.js      Collision registry, resort-walk component, teleport + guided tour
 js/player.js          GuestCamera, guest-motion, indexed floors, overhead and camera obstacles
+js/drone.js           drone-flight: separate aerial free camera rig (build 4.8.0)
 js/interactions.js    Pointer and proximity routing (info / visit / door / bell), hover tooltip
 js/config.js          Contact placeholders and enquiry settings
 js/inquiry.js         Local draft validation, preview, copy and reset
@@ -86,7 +87,7 @@ documentation/              Academic documentation, asset attributions, screensh
 | 1 | **Foundation + first playable slice**: terrain/sky/paths/landscaping, reception, pool & relaxation, garden promenade, palms/furniture, first-person navigation & collision, luxury landing + tour HUD + loader, shared-material / interactive / facility-info / document navigation / water / day-night components, info panel | Done |
 | 2 | **Four additional facilities**: villas with interactive doors, restaurant, conference centre, fitness centre, connecting paths, signage, info boards and seven-facility HUD/guided tour | Done |
 | 3 | Hospitality website, local enquiry drafts, contact placeholders, facility links and guided commentary with playback controls | Done |
-| 4 | Animated resort guest, dual-perspective exploration, collision-aware camera, joystick and proximity interaction; refinement: GTA-style chase camera, palm-trunk avoidance, smooth obstruction lift, cache-busting | Implemented and automated QA passed; manual camera-feel test pending |
+| 4 | Animated resort guest, dual-perspective exploration, collision-aware camera, joystick and proximity interaction; refinement: GTA-style chase camera, palm-trunk avoidance, smooth obstruction lift, cache-busting; reduced-motion comfort settings (build 4.7.0); drone / aerial free camera (build 4.8.0) | Implemented and automated QA passed; manual camera-feel test pending |
 | 5 | Optimization pass, automated QA, performance measurements | Planned |
 | 6 | Academic documentation HTML/PDF, attribution register, deployment guide, README, final ZIP check | Planned |
 
@@ -95,7 +96,7 @@ documentation/              Academic documentation, asset attributions, screensh
 - Runtime: A-Frame 1.7.0 (local copy; bundles three.js). No other runtime libraries.
 - Asset generation (development only): Node 24 (`tools/build-models.js`), Python 3.14 + Pillow + NumPy (`tools/generate-textures.py`).
 - QA (development only): `puppeteer-core` driving installed Chrome headless.
-- Server: XAMPP Apache, serving the project at `http://localhost/AFrameExams/`. No PHP/backend required; the app is static and works from any sub-directory.
+- Server: XAMPP Apache, serving the project at `http://localhost/Examination/`. No PHP/backend required; the app is static and works from any sub-directory.
 
 ## 7. Performance Risks & Mitigations
 
@@ -112,7 +113,7 @@ documentation/              Academic documentation, asset attributions, screensh
 
 ## 8. Definition of Done for Milestone 1
 
-- Landing page loads from `http://localhost/AFrameExams/` with no console errors and responsive layout.
+- Landing page loads from `http://localhost/Examination/` with no console errors and responsive layout.
 - Entering the tour builds the scene, shows real loading progress, then opens at the arrival plaza.
 - Reception, pool deck and garden promenade are fully modelled and walkable; walls, water and furniture collide.
 - At least 2 (target: 10) custom A-Frame components registered; facility info panel opens from 3D markers/plaques and the menu.
@@ -124,7 +125,7 @@ documentation/              Academic documentation, asset attributions, screensh
 - All seven facilities present with distinct architecture, content, markers and information boards.
 - New paths connect the western and northern grounds without blocking existing viewpoints or colliders.
 - Static geometry is instanced with shared materials; no new runtime dependencies; point-light count kept modest.
-- Automated checks should confirm 7 facilities, 7 markers, unobstructed viewpoints, working doors/panels/lighting/tour and zero browser errors at `http://localhost/AFrameExams/`.
+- Automated checks should confirm 7 facilities, 7 markers, unobstructed viewpoints, working doors/panels/lighting/tour and zero browser errors at `http://localhost/Examination/`.
 
 ## 10. Milestone 4 controller architecture
 
@@ -146,7 +147,7 @@ documentation/              Academic documentation, asset attributions, screensh
   5. An eased lift toward eye height below a 1.05 m reach.
   6. Body hiding with hysteresis.
 - **Why only palms slide:** a generic "slim obstacle" rule was measured and rejected. 388 batch posts, mullions and slats of 0.8 m or less form building facades, and they must keep full line-of-sight protection.
-- **Cache-busting:** `index.html` holds the single build version (`?v=4.1.0`), and `js/main.js` appends its own query to the lazily loaded engine scripts. Bump the version in `index.html` on every release.
+- **Cache-busting:** `index.html` holds the single build version (currently `?v=4.8.0`; it was `?v=4.1.0` when this refinement shipped), and `js/main.js` appends its own query to the lazily loaded engine scripts. Bump the version in `index.html` on every release.
 - **QA (`tools/qa.js`):** sustained W/A/S/D and sprint-arc tests sample every frame in simulated time. They check tracking, boom distance, behind-ness, yaw rate, trunk clearance, heading alignment, the manual-orbit hold and resume, backing into the reception wall, and the cache-busting versions.
 - **Refinement 2 (build 4.2.0)** supersedes the chase rates, boom length, 12/s ease-out and facing rule above. The full list is in `PROJECT_STATUS.md`:
   - camera aimed 1.5 m above the feet with a 0.3 m shoulder, a 4 m boom and adaptive FOV;
@@ -162,6 +163,22 @@ documentation/              Academic documentation, asset attributions, screensh
   - view-relative movement with slower strafe and backpedal, forward-only running and its own acceleration;
   - a centre reticle for selection during mouse look;
   - a corner assist shared by both views.
+- **Reduced motion (build 4.7.0), accessibility:**
+  - a fifth comfort setting, **Sprint view widening and landing dip** (`ah-camera-effects`). It is on by default and off under `prefers-reduced-motion: reduce`, and follows the same rules as the other four: explicit choices are kept and Reset clears it. When off, sprinting keeps the 70° first-person FOV, the 62° third-person FOV and the 4.0 m camera distance, and landing has no dip. Movement, jump physics, collisions, stair easing, auto-follow and the V switch are unchanged;
+  - the 0.17 s teleport fade is exempt from the global reduced-motion `transition:none` rule, so it fades instead of cutting to black. Other transitions stay off;
+  - slideshow autoplay stops under reduced motion and resumes live when the preference changes back;
+  - QA covers all five comfort settings, the effects-off camera values, the fade and the slideshow. The latest full run at build 4.7.0 passed, including the 17-file cache-busting check.
+- **Drone / aerial free camera (build 4.8.0):** a third camera mode on its own rig. Controls, behaviour, limitations and QA results are in `PROJECT_STATUS.md`.
+  - **Separate rig:** `#drone-rig > #drone-camera` is a sibling of `#camera-rig`. Entering and exiting hand the active A-Frame camera over with `setAttribute('camera','active',…)`, so exactly one camera renders. `resort-walk` and `GuestCamera` keep all their state; the guest is only brought to rest, never moved.
+  - **Coupling:** `GuestCamera` forwards look and wheel input to `drone-flight` while it is active (`cam.drone`), skips picking and leaves its lens alone. `resort-walk` ignores keys. The joystick is routed by `ui.js`. Facility navigation is unchanged: `applyView` emits `resort-teleported`, and the drone exits instantly inside the existing fade.
+  - **Flight model:** fixed 1/120 s steps with exponential velocity easing, level heading-relative translation, soft cushions before the floor (1.2 m above it), the 90 m ceiling and the boundary, then hard clamps. Look and zoom follow the comfort smoothing setting.
+  - **Collision:** `R.player.solidDepth()` measures a 0.45 m sphere against the shared indexed boxes (true faces, trunks, lamp posts), door leaves, a drone-only canopy grid and palm-crown cores. Travel is axis-separated in 0.1 m sub-steps, and a sub-step is refused only if the overlap would get deeper. Look-ahead braking samples five rays across the body plus sphere probes. No per-frame mesh raycasts; nothing is queried above 13 m.
+  - **Fog:** scaled with altitude and capped by the distance to the ground-plane edge, then restored on exit.
+  - **Reduced motion:** no take-off climb; smoothing Off makes look and zoom direct.
+  - **Not changed:** first- and third-person controllers, comfort settings and storage keys, lighting, shadows, facilities, models, textures and the website.
+  - **QA:** new desktop and mobile drone checks in `tools/qa.js`. Three of nine full runs passed (runs 4 and 7, then run 9 after the release-review edits; 18-file cache-busting at v=4.8.0). The other runs failed only in existing timing-dependent checks under machine load, plus one new-test sampling bug that was fixed. Details are in `PROJECT_STATUS.md`.
+- **Deferred decisions (not implemented):** keep third-person mode; later return first person to conventional A-Frame navigation; later increase walking and running speeds.
+- **Release review (26 Dec 2026):** the pre-drone `components.js` door-leaf margin fix, the `interactions.js` reticle change and the earlier first-person QA adjustments were approved and kept; their rationale is in `PROJECT_STATUS.md`. The drone HUD hint now lists C as the alternative descend key.
 
   Milestone 5 starts only after manual verification of first-person and third-person feel.
-- Next verification: manual chase-camera and first-person feel in a real browser (desktop and touch), longer hardware frame-time runs, physical touch devices, browser coverage and narrow-space camera edge cases. See `PROJECT_STATUS.md` for actual test scope.
+- Next verification: manual chase-camera, first-person and drone-flight feel in a real browser (desktop and touch, including real pointer lock and the drone's tab-close prompt), longer hardware frame-time runs, physical touch devices, browser coverage and narrow-space camera edge cases. See `PROJECT_STATUS.md` for actual test scope.

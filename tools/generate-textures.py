@@ -1,5 +1,5 @@
 """
-ALGORITHM HAVEN RESORT - procedural texture & signage generator.
+ALGORITHM OASIS RESORT - procedural texture & signage generator.
 
 All textures and signs are original works generated for this project.
 Run from the project root:  python tools/generate-textures.py
@@ -473,10 +473,10 @@ def make_directory_board():
     f_s = ImageFont.truetype(F_SERIF, 30)
     f_b = ImageFont.truetype(F_SANS, 24)
     f_n = ImageFont.truetype(F_SANS_L, 36)
-    spaced_text(d, w / 2, 96, "ALGORITHM HAVEN", f_k, GOLD, 7)
+    spaced_text(d, w / 2, 96, "ALGORITHM OASIS", f_k, GOLD, 7)
     d.line([(w * 0.3, 126), (w * 0.7, 126)], fill=GOLD, width=1)
     spaced_text(d, w / 2, 184, "RESORT DIRECTORY", f_t, IVORY, 4)
-    spaced_text(d, w / 2, 246, "WELCOME TO THE HAVEN", f_k, GOLD, 5)
+    spaced_text(d, w / 2, 246, "WELCOME TO THE OASIS", f_k, GOLD, 5)
     items = [
         ("01", "Grand Reception", "Arrival · Concierge · Resort information"),
         ("02", "Pool & Poolside", "Swimming pool · Sun deck · Pool bar · Spa"),
@@ -494,7 +494,7 @@ def make_directory_board():
         d.text((166, y + 38), sub, font=f_b, fill=(196, 200, 186))
         d.line([(78, y + 84), (w - 78, y + 84)], fill=(58, 92, 76), width=1)
         y += 86 if (num not in ("01", "02", "03")) else 92
-    spaced_text(d, w / 2, h - 70, "WWW.ALGORITHMHAVEN.EXAMPLE", f_k, GOLD, 4)
+    spaced_text(d, w / 2, h - 70, "WWW.ALGORITHMOASIS.EXAMPLE", f_k, GOLD, 4)
     img.save(os.path.join(OUT, "sign-directory.png"), optimize=True)
     print("  wrote sign-directory.png")
 
@@ -508,7 +508,7 @@ def make_board(filename, w, h, title, subtitle, lines, accent=GOLD):
     f_t = ImageFont.truetype(F_SERIF_B, 46)
     f_b = ImageFont.truetype(F_SANS, 26)
     f_bl = ImageFont.truetype(F_SANS_L, 25)
-    spaced_text(d, w / 2, 56, "ALGORITHM HAVEN", f_k, accent, 6)
+    spaced_text(d, w / 2, 56, "ALGORITHM OASIS", f_k, accent, 6)
     spaced_text(d, w / 2, 112, title, f_t, IVORY, 3)
     spaced_text(d, w / 2, 214, subtitle, f_k, (120, 100, 60), 4)
     y = 282
@@ -583,7 +583,7 @@ def make_presentation():
     f_k = ImageFont.truetype(F_SANS, 24)
     f_t = ImageFont.truetype(F_SERIF_B, 62)
     f_s = ImageFont.truetype(F_SANS, 26)
-    spaced_text(d, w / 2, 178, "ALGORITHM HAVEN", f_k, GOLD, 8)
+    spaced_text(d, w / 2, 178, "ALGORITHM OASIS", f_k, GOLD, 8)
     spaced_text(d, w / 2, 260, "CONFERENCE & EVENTS", f_t, IVORY, 4)
     spaced_text(d, w / 2, 336, "MEET  ·  GATHER  ·  CELEBRATE", f_s, GOLD_L, 6)
     spaced_text(d, w / 2, 507, "YOUR SANCTUARY FOR IDEAS", f_k, GOLD, 5)
@@ -607,14 +607,14 @@ def main():
     tex_cloud()
     tex_leaf_big()
 
-    make_sign("sign-logo.png", 1024, 220, "ALGORITHM HAVEN", "RESORT  &  WELLNESS", main_size=92, sub_size=26, spacing=10)
-    make_sign("sign-gate.png", 1024, 256, "ALGORITHM HAVEN", "R E S O R T", main_size=88, sub_size=30, spacing=10)
+    make_sign("sign-logo.png", 1024, 220, "ALGORITHM OASIS", "RESORT  &  WELLNESS", main_size=92, sub_size=26, spacing=10)
+    make_sign("sign-gate.png", 1024, 256, "ALGORITHM OASIS", "R E S O R T", main_size=88, sub_size=30, spacing=10)
     make_sign("sign-reception.png", 1024, 200, "GRAND RECEPTION", "WELCOME HOME", main_size=74, sub_size=24, spacing=8)
-    make_sign("sign-pool.png", 1024, 200, "POOL & POOLSIDE", "DIVE INTO THE HAVEN", main_size=76, sub_size=24, spacing=8)
+    make_sign("sign-pool.png", 1024, 200, "POOL & POOLSIDE", "DIVE INTO THE OASIS", main_size=76, sub_size=24, spacing=8)
     make_sign("sign-garden.png", 1024, 200, "TROPICAL GARDEN", "A WALK THROUGH PARADISE", main_size=76, sub_size=24, spacing=8)
     make_sign("sign-pergola.png", 1024, 200, "THE PERGOLA", "GARDEN LOUNGE", main_size=76, sub_size=24, spacing=8)
     make_sign("sign-dining.png", 1024, 200, "THE CANOPY", "RESTAURANT & BAR", main_size=82, sub_size=26, spacing=9)
-    make_sign("sign-villas.png", 1024, 200, "HAVEN VILLAS", "PRIVATE TROPICAL STAYS", main_size=78, sub_size=25, spacing=8)
+    make_sign("sign-villas.png", 1024, 200, "OASIS VILLAS", "PRIVATE TROPICAL STAYS", main_size=78, sub_size=25, spacing=8)
     make_sign("sign-garden-villa.png", 768, 180, "GARDEN VILLA", "SUITE 01", main_size=62, sub_size=22, spacing=6)
     make_sign("sign-lagoon-villa.png", 768, 180, "LAGOON VILLA", "SUITE 02", main_size=62, sub_size=22, spacing=6)
     make_sign("sign-conference.png", 1024, 200, "CONFERENCE & EVENTS", "MEET · GATHER · CELEBRATE", main_size=66, sub_size=23, spacing=6)

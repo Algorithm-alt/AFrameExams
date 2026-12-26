@@ -1,5 +1,5 @@
 /*
- * ALGORITHM HAVEN RESORT - material registry.
+ * ALGORITHM OASIS RESORT - material registry.
  *
  * Textures are preloaded once with real progress reporting, then shared across the whole
  * resort through a small set of cached THREE materials (see the shared-material component).

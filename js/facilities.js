@@ -1,5 +1,5 @@
 /*
- * ALGORITHM HAVEN RESORT - facility content data.
+ * ALGORITHM OASIS RESORT - facility content data.
  *
  * Each facility describes its copy for the website/panels plus its tour viewpoint and
  * floating marker position.
@@ -16,13 +16,13 @@
       name: 'Grand Reception & Entrance',
       shortName: 'Grand Reception',
       kicker: 'Arrival & Concierge',
-      tagline: 'Your first breath of the haven.',
+      tagline: 'Your first breath of the oasis.',
       commentary:
         'We begin at the ceremonial heart of the resort: an open-air pavilion framed by timber colonnades and a deep teal roof. Ring the brass service bell for a welcome, or read the resort directory before setting out.',
       summary:
         'A light-filled tropical pavilion where a chilled welcome, a private concierge and the promise of the island beyond begin your stay.',
       description:
-        'The Grand Reception is the ceremonial heart of Algorithm Haven. Its modern tropical pavilion opens on both sides to catch the trade winds, framed by timber slats, stone plinths and a hand-finished brass bell. Guests arrive on the plaza before stepping beneath the deep teal roof to check in, plan excursions or sink into the lounge seating with a fresh coconut.',
+        'The Grand Reception is the ceremonial heart of Algorithm Oasis. Its modern tropical pavilion opens on both sides to catch the trade winds, framed by timber slats, stone plinths and a hand-finished brass bell. Guests arrive on the plaza before stepping beneath the deep teal roof to check in, plan excursions or sink into the lounge seating with a fresh coconut.',
       highlights: [
         'Open-air arrival pavilion with a 30-metre colonnade',
         'Concierge desk, resort directory and orientation guidance',
@@ -84,7 +84,7 @@
       summary:
         'A landscaped promenade linking the resort: a tiered garden fountain, flowering beds, shaded benches and a timber pergola lounge.',
       description:
-        'Shaded by coconut palms and broadleaf shade trees, the Tropical Garden is the green thread that ties Algorithm Haven together. The stone promenade leads north from the Grand Reception, past a tiered fountain on a circular garden plaza, to the Pergola lounge — a timber deck with deep seating, lantern light and views back over the water.',
+        'Shaded by coconut palms and broadleaf shade trees, the Tropical Garden is the green thread that ties Algorithm Oasis together. The stone promenade leads north from the Grand Reception, past a tiered fountain on a circular garden plaza, to the Pergola lounge — a timber deck with deep seating, lantern light and views back over the water.',
       highlights: [
         'Tiered garden fountain with animated water jets',
         'Landscaped promenade, circular plaza and pergola deck',
@@ -115,7 +115,7 @@
       summary:
         'An open-air tropical restaurant with a thatched pavilion, candlelit dining tables, a service bar and a show kitchen.',
       description:
-        'The Canopy is Algorithm Haven’s open-air dining room. Guests gather beneath a broad thatched roof on teak tables surrounded by timber screens and flowering planters. A long serving counter looks onto the show kitchen, while the adjoining bar pours fresh juices by day and signature cocktails at sunset. Soft lantern light turns the pavilion into an intimate evening venue.',
+        'The Canopy is Algorithm Oasis’s open-air dining room. Guests gather beneath a broad thatched roof on teak tables surrounded by timber screens and flowering planters. A long serving counter looks onto the show kitchen, while the adjoining bar pours fresh juices by day and signature cocktails at sunset. Soft lantern light turns the pavilion into an intimate evening venue.',
       highlights: [
         'Open-air thatched pavilion with timber colonnade',
         'Six dressed dining tables with teak chairs',
@@ -140,7 +140,7 @@
       name: 'Luxury Villas & Accommodation',
       shortName: 'Luxury Villas',
       kicker: 'Private Stays',
-      tagline: 'Your own quiet corner of the haven.',
+      tagline: 'Your own quiet corner of the oasis.',
       commentary:
         'Two distinct villas line this secluded walk: the thatched Garden Villa with its shaded veranda, and the two-level Lagoon Villa with an upper balcony. Try either timber-and-glass door to step inside.',
       summary:

@@ -82,3 +82,33 @@ dialog .dismiss:hover{background:#37665a}
 #tour-guide{max-height:calc(100svh - 184px);overflow:auto;overscroll-behavior:contain}
 @media(pointer:coarse) and (min-width:821px){#tour-guide{bottom:auto;top:92px;max-height:calc(100svh - 310px)}}
 @media(max-width:980px),(pointer:coarse){body.tour-active #info-panel,body.tour-active #tour-toast{display:none}}
+
+/* Drone / aerial view: a status badge, thin viewfinder corners and a faint centre
+   mark. Guest-only controls (reticle, interact, walking hints) step aside. */
+#drone svg{color:var(--gold)}
+#hud #drone:hover svg,#hud #drone[aria-pressed="true"] svg{color:inherit}
+#hud #drone[aria-pressed="true"]{color:var(--ink);background:var(--gold)}
+#hud #perspective:disabled{opacity:.4;cursor:default;background:none;color:inherit}
+body.drone-mode #reticle,body.drone-mode #interact,body.drone-mode #control-hint,body.drone-mode #cursor-tooltip{display:none!important}
+#drone-hud{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+#drone-hud[hidden],#drone-frame[hidden],#drone-lift[hidden]{display:none}
+.drone-status{display:flex;align-items:center;gap:10px;padding:5px 6px 5px 15px;border-radius:24px;background:#092c25e6;border:1px solid #efd09466;box-shadow:0 4px 24px #001d1929;color:var(--ivory);white-space:nowrap;pointer-events:auto}
+.drone-mark{width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px #efd09433}
+.drone-label{font-size:10px;letter-spacing:.2em;text-transform:uppercase;color:var(--gold)}
+#drone-alt{min-width:42px;text-align:right;font-variant-numeric:tabular-nums}
+#hud #drone-speed{min-height:30px;padding:5px 13px;font-size:11px;border:1px solid #fff4;border-radius:99px}
+.drone-keys{font-size:11px;padding:7px 16px;white-space:nowrap;background:#092c25dc;border:1px solid #fff4;border-radius:24px;color:#faf8f1}
+#drone-frame{position:absolute;inset:92px 32px;pointer-events:none}
+#drone-frame i{position:absolute;width:26px;height:26px;border:0 solid #f5f0e6a6}
+#drone-frame i:nth-child(1){top:0;left:0;border-top-width:1.5px;border-left-width:1.5px}
+#drone-frame i:nth-child(2){top:0;right:0;border-top-width:1.5px;border-right-width:1.5px}
+#drone-frame i:nth-child(3){bottom:0;left:0;border-bottom-width:1.5px;border-left-width:1.5px}
+#drone-frame i:nth-child(4){bottom:0;right:0;border-bottom-width:1.5px;border-right-width:1.5px}
+#drone-frame b{position:absolute;left:50%;top:50%;width:18px;height:18px;margin:-9px 0 0 -9px}
+#drone-frame b::before,#drone-frame b::after{content:"";position:absolute;background:#f5f0e699;box-shadow:0 0 0 .5px #092c2566}
+#drone-frame b::before{left:0;right:0;top:50%;height:1px}
+#drone-frame b::after{top:0;bottom:0;left:50%;width:1px}
+#drone-lift{position:absolute;right:16px;bottom:106px;display:flex;flex-direction:column;gap:10px}
+#hud #drone-lift button{width:54px;height:54px;min-height:0;padding:0;display:grid;place-items:center;border-radius:50%;background:#092c25d9;border:1px solid #efd09488;color:var(--ivory);touch-action:none;user-select:none;-webkit-user-select:none}
+#hud #drone-lift button.held{background:var(--gold);color:var(--ink)}
+body.drone-mode #touch-pad{border-color:var(--gold)}

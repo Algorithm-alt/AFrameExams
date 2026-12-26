@@ -1,5 +1,5 @@
 /*
- * ALGORITHM HAVEN RESORT - presentation configuration.
+ * ALGORITHM OASIS RESORT - presentation configuration.
  *
  * Replace the placeholders below with real resort details when provided.
  * No contact information is invented here, and no booking backend is configured.

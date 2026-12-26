@@ -10,7 +10,9 @@
     R.builders.batches=world.batches;
     const start=R.navigation.START;
     const template=document.createElement('template');
-    template.innerHTML=`<a-scene embedded loading-screen="enabled: false" xr-mode-ui="enabled: false"
+    // F is the drone key: A-Frame's own F-to-enter-VR shortcut (which pins the canvas
+    // above the HUD in fullscreen styling) is switched off; VR is not offered anyway.
+    template.innerHTML=`<a-scene embedded loading-screen="enabled: false" xr-mode-ui="enabled: false" keyboard-shortcuts="enterVR: false"
         device-orientation-permission-ui="enabled: false" background="color: #cfe3ec"
         renderer="antialias: true; colorManagement: true; toneMapping: ACESFilmic; exposure: 1.12; maxCanvasWidth: 1920; maxCanvasHeight: 1080"
         shadow="type: pcfsoft; enabled: true" fog="type: linear; near: 76; far: 235; color: #cfe3ec">
@@ -22,6 +24,9 @@
       <a-entity id="camera-rig" position="${start.x} 0 ${start.z}" resort-walk>
         <a-entity id="guest" guest-motion data-model="guest" gltf-model="url(assets/models/guest.glb)" shadow="cast: true; receive: true"></a-entity>
         <a-entity id="camera" camera="fov: 70; near: 0.045; far: 600" position="0 1.64 0"></a-entity>
+      </a-entity>
+      <a-entity id="drone-rig" drone-flight position="0 60 90">
+        <a-entity id="drone-camera" camera="active: false; fov: 60; near: 0.1; far: 900"></a-entity>
       </a-entity>
       <a-entity cursor="rayOrigin: mouse; fuse: false" raycaster="objects: .interactive [geometry]; far: 31; interval: 40"></a-entity>
       <a-entity id="architecture" resort-architecture></a-entity>
@@ -49,7 +54,7 @@
         timeout=setTimeout(()=>reject(new Error('The 3D scene did not start. Check WebGL and reload.')),45000);
       })]);
     } finally { clearTimeout(timeout); }
-    progress(1,'Welcome to Algorithm Haven');
+    progress(1,'Welcome to Algorithm Oasis');
     await frame();
     await frame();
     return scene;

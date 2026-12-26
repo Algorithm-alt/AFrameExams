@@ -67,7 +67,10 @@
     document.addEventListener('resort:hover',e=>{
       tip.textContent=e.detail.label;
       tip.hidden=false;
-      document.body.classList.add('aim-hover');
+      // Gold reticle feedback is only for the centre ray in first-person mouse look;
+      // an unlocked mouse hovering the scene must not mark the centre reticle.
+      const body=document.body.classList;
+      if(body.contains('mouse-look') && body.contains('first-view')) body.add('aim-hover');
     });
     document.addEventListener('resort:hover-end',()=>{
       tip.hidden=true;
@@ -89,7 +92,7 @@
         case 'door': R.ui.toast(el.components['door-interaction'].toggle()?'Door opening':'Door closing'); break;
         case 'bell':
           el.setAttribute('animation','property: rotation; from: 0 0 -15; to: 0 0 0; dur: 600; easing: easeOutElastic');
-          R.ui.toast('Welcome to Algorithm Haven! How may we help?');
+          R.ui.toast('Welcome to Algorithm Oasis! How may we help?');
           R.ui.openInfo('reception');
           break;
       }

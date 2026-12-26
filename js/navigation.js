@@ -1,8 +1,10 @@
 /*
- * ALGORITHM HAVEN RESORT - navigation service + dual-perspective walk controller.
+ * ALGORITHM OASIS RESORT - navigation service + dual-perspective walk controller.
  *
- * Collision registry (circle vs expanded AABB), facility teleport with a short fade,
- * an automatic guided tour, and the `resort-walk` component (WASD / arrows / sprint).
+ * Collision registry (circle vs rounded AABB), fixed-step movement, facility
+ * teleport with a short fade, an automatic guided tour, and the `resort-walk`
+ * component (WASD / arrows / sprint). First-person walking, running, braking,
+ * sliding and edge-free corner rounding share the same body as third person.
  */
 (function () {
   'use strict';
@@ -340,6 +342,8 @@
           return;
         }
         if (!this.el.isPlaying || R.ui.blocked()) return;
+        // Drone mode owns the keyboard (js/drone.js); the guest stays at rest.
+        if (R.drone && R.drone.active) return;
         if (e.metaKey || e.ctrlKey || e.altKey) return;
         if (e.code==='KeyV' || e.code==='KeyE' || e.code==='Space') {
           if (e.code==='Space' && tag==='BUTTON' && e.target.matches(':focus-visible')) return;
