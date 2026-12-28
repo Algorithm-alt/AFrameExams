@@ -1029,26 +1029,98 @@ def make_art():
     print("  wrote art-haven.png")
 
 
+def make_reception_art():
+    """Three original prints, with the same mat and palette as art-haven."""
+    w, h = 640, 800
+    ink, jade, sea, light = (9, 30, 24), (28, 78, 68), (60, 104, 88), (232, 200, 130)
+
+    def save(name):
+        # Keep the full-bleed motifs inside the two fine borders.
+        d.rectangle((0, 0, w-1, h-1), outline=FOREST, width=28)
+        d.rectangle((14, 14, w-14, h-14), outline=GOLD, width=3)
+        d.rectangle((28, 28, w-28, h-28), outline=(120, 100, 60))
+        img.save(os.path.join(OUT, name), optimize=True)
+        print("  wrote", name)
+
+    # Arching palm fronds: each blade tapers along a curved spine.
+    img = Image.new("RGB", (w, h), ink)
+    d = ImageDraw.Draw(img)
+    def frond(x, y, angle, length, bend, color, underside):
+        c, s = math.cos(angle), math.sin(angle)
+        def point(t, v=0):
+            a, b = length*t, length*(bend*t*(1-t)+v)
+            return (x+c*a-s*b, y+s*a+c*b)
+        for i in range(1, 19):
+            t = i/20
+            reach = 0.30*math.sin(math.pi*(t+0.12)/1.13)**0.65
+            for side, tone in [(-1, color), (1, underside)]:
+                v = reach*side
+                d.polygon([point(t), point(t+0.04, v*0.43), point(t+0.18, v),
+                           point(t+0.09, v*0.48), point(t+0.028)], fill=tone)
+        d.line([point(i/80) for i in range(81)], fill=color, width=6, joint="curve")
+    frond(-80, 45, 0.4, 720, -0.55, sea, jade)
+    frond(720, 710, -2.0, 615, 0.55, jade, sea)
+    frond(-65, 855, -1.04, 835, -0.42, light, GOLD_D)
+    frond(690, 830, -2.85, 560, 0.65, sea, jade)
+    save("art-palms.png")
+
+    # Ocean swells, with fine gold traces following the changing crests.
+    img = Image.new("RGB", (w, h), TEAL)
+    d = ImageDraw.Draw(img)
+    d.ellipse((122, 130, 408, 416), fill=GOLD)
+    for i in range(10):
+        crest = [(x, 306 + i*55 + 55*math.sin(x/116 + i*0.69)
+                  + 20*math.sin(x/60 + i*0.85)) for x in range(w)]
+        d.polygon(crest+[(w, h), (0, h)], fill=[jade, ink, sea, TEAL][i%4])
+        d.line(crest, fill=light if i%3 == 0 else GOLD, width=5)
+        for offset in (13, 22):
+            d.line([(x, y+offset) for x, y in crest], fill=GOLD_D, width=2)
+    save("art-waves.png")
+
+    # Kente-inspired strips. Alternate stepped lozenges and split chevrons
+    # on a staggered grid designed for this print.
+    img = Image.new("RGB", (w, h), ink)
+    d = ImageDraw.Draw(img)
+    for col in range(5):
+        x = 96 + 112*col
+        for row in range(6):
+            y = 100 + row*120
+            a, b = [(GOLD, ink), (sea, light), (jade, GOLD), (GOLD_D, TEAL)][(col+row*3)%4]
+            if (col+row)%2 == 0:
+                for j in range(-3, 4):
+                    span = 50 - abs(j)*12
+                    d.rectangle((x-span, y+j*14-6, x+span, y+j*14+6), fill=a)
+                d.polygon([(x, y-29), (x+24, y), (x, y+29), (x-24, y)], fill=b)
+                d.rectangle((x-6, y-6, x+6, y+6), fill=a)
+            else:
+                for j in range(-2, 3):
+                    cy = y + j*16
+                    d.line([(x-46, cy-16), (x, cy+16), (x+46, cy-16)],
+                           fill=a if j%2 else b, width=10, joint="curve")
+            d.line((x-50, y+58, x+50, y+58), fill=GOLD_D, width=3)
+        for side in (-1, 1):
+            d.line((x+side*54, 40, x+side*54, 760), fill=sea, width=2)
+    save("art-kente.png")
+
+
 def make_presentation():
-    w, h = 1024, 576
+    w, h = 1200, 500
     arr = vgrad(w, h, [(0.0, (12, 44, 38)), (0.55, (24, 66, 58)), (1.0, (38, 59, 66))])
     img = Image.fromarray(np.clip(arr, 0, 255).astype(np.uint8), "RGB")
     d = ImageDraw.Draw(img)
     d.rectangle([22, 22, w - 22, h - 22], outline=GOLD, width=3)
     d.rectangle([34, 34, w - 34, h - 34], outline=(120, 100, 60), width=1)
-    for r, c in [(210, (30, 82, 70)), (150, (42, 98, 82))]:
-        d.ellipse([w - 150 - r, 80 - r, w - 150 + r, 80 + r], fill=c)
-    d.ellipse([w - 150 - 66, 80 - 66, w - 150 + 66, 80 + 66], fill=GOLD)
-    for i in range(5):
-        y = 388 + i * 30
-        d.line([(70, y), (w - 70, y)], fill=(64, 112, 96), width=2)
-    f_k = ImageFont.truetype(F_SANS, 24)
-    f_t = ImageFont.truetype(F_SERIF_B, 62)
-    f_s = ImageFont.truetype(F_SANS, 26)
-    spaced_text(d, w / 2, 178, "ALGORITHM OASIS", f_k, GOLD, 8)
-    spaced_text(d, w / 2, 260, "CONFERENCE & EVENTS", f_t, IVORY, 4)
-    spaced_text(d, w / 2, 336, "MEET  ·  GATHER  ·  CELEBRATE", f_s, GOLD_L, 6)
-    spaced_text(d, w / 2, 507, "YOUR SANCTUARY FOR IDEAS", f_k, GOLD, 5)
+    # The rising sun occupies its own space above the wordmark.
+    cx = w // 2
+    for r, color in [(70, (30, 82, 70)), (54, (42, 98, 82)), (38, GOLD)]:
+        d.pieslice((cx-r, 124-r, cx+r, 124+r), 180, 360, fill=color)
+    f_k = ImageFont.truetype(F_SANS, 30)
+    f_t = ImageFont.truetype(F_SERIF_B, 72)
+    f_s = ImageFont.truetype(F_SANS, 32)
+    spaced_text(d, cx, 163, "ALGORITHM OASIS", f_k, GOLD, 9)
+    spaced_text(d, cx, 248, "CONFERENCE & EVENTS", f_t, IVORY, 4)
+    spaced_text(d, cx, 331, "MEET  ·  GATHER  ·  CELEBRATE", f_s, GOLD_L, 6)
+    spaced_text(d, cx, 415, "YOUR SANCTUARY FOR IDEAS", f_k, GOLD, 5)
     img.save(os.path.join(OUT, "sign-presentation.png"), optimize=True)
     print("  wrote sign-presentation.png")
 
@@ -1170,6 +1242,7 @@ def main():
         ],
     )
     make_art()
+    make_reception_art()
     print("Done. Files:", len(os.listdir(OUT)))
 
 
@@ -1185,6 +1258,9 @@ if __name__ == "__main__":
         furnishings()
     elif sys.argv[1:] == ["landscaping"]:
         landscaping()
+    elif sys.argv[1:] == ["stage1"]:
+        make_presentation()
+        make_reception_art()
     else:
         main()
         surfaces()

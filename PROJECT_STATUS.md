@@ -1,6 +1,44 @@
 # Project Status — ALGORITHM OASIS RESORT
 
-Milestone 4 implemented and checked locally on 24 December 2026 using XAMPP Apache and headless Chrome. The intended project URL is now `http://localhost/Examination/`; rerun QA after the local web root is mapped to that path. The third-person chase camera was refined later the same day (below). No release or deployment has started. **Current build: 4.9.0** (26 December 2026): complete and verified locally, and awaiting release approval. The Stage G architectural redesign (G0–G9, 27 December 2026) is also part of build 4.9.0; see "Architectural redesign" below. The build numbers in the sections below record the milestone each change shipped in.
+**Current build: 4.9.1** (28 December 2026). Checked locally at `http://localhost/Examination/` using XAMPP Apache and headless Chrome. No release or deployment has started.
+
+## Stage 1 — Visible fixes (28 December 2026, build 4.9.1)
+
+- **Conference hall:** the new 1200 × 500 presentation has a centred rising sun and no rules behind the lettering. The 6.96 × 2.90 m screen and 7.10 × 3.04 m backing share a centre at y = 2.5675 m. The backing clears the stage and beam by 0.1225 m each. Two 3 m wide vertical timber slat panels sit against the wall, clear of the lectern.
+- **The Canopy:** the rear 2 cm of the sign is now slatted timber within the existing frame. The lamp moved to the west side of the paved forecourt (−33.55, 15.82). At 21:00 its pool of light falls on the paving; the grass at the arrival point is darker. The entrance, sign and marker are clear.
+- **Other arrivals:** the villa lamp moved to (−43.55, −52.45), the conference lamp to (40.4, −14.3), and the low Lagoon Villa lantern to (−48.55, −53.2). No trunks needed moving. All 314 static walking colliders remain; only the three street lamp positions changed. Seven 1.2 m wide strips checked clear of static ground-floor colliders: restaurant approach and crossing, conference walk, villa arrival and crosswalk, and both villa approaches.
+- **Reception:** three original 640 × 800 prints (palm leaves, a kente-inspired geometric design and ocean waves). The moon painting remains only in Garden Villa and the conference foyer. Regenerate the four changed PNGs with `python tools/generate-textures.py stage1`.
+- **Review:** visually checked 28 before/after pairs with identical world camera matrices, fields of view and times, including both perspectives at all seven facilities and both villa entrances. The first restaurant lamp placement lined up with the marker when looking out; the final one clears it. Geometry uses the existing instancing and white instance colours. Shader precompilation is unchanged; 39 programs in every sampled view. No lights added.
+- **QA:** `node --check` passed for both changed scripts. `node tools/qa.js` passed on run 5 (19 local scripts/styles at 4.9.1, 24 street lamps and 24 glow pools, seven facilities). Runs 1–2 timed out on a landing-page link (`qa.js:47`); runs 3–4 saw `0s` instead of `1.2s` on the slideshow crossfade (`qa.js:134`). All four stopped before the 3D tour loaded. No tests changed.
+
+### Stage 1 renderer measurements
+
+Chrome / SwiftShader, 1440 × 855, 14:00 unless marked 21:00. Single-frame counters, 4.9.0 → 4.9.1. Maximum increases: **1.322% calls** (reception gallery), **0.0151% triangles** (stage and lectern). All 28 comparisons stayed within 5% for each metric. Physical hardware and sustained frame rates were not measured.
+
+| Arrival | Third-person calls | Third-person triangles | First-person calls | First-person triangles |
+| --- | ---: | ---: | ---: | ---: |
+| Reception | 306 → 309 | 439,439 → 439,475 | 298 → 301 | 427,019 → 427,055 |
+| Pool | 168 → 168 | 315,843 → 315,873 | 185 → 185 | 318,535 → 318,565 |
+| Garden | 191 → 191 | 328,677 → 328,707 | 191 → 191 | 323,233 → 323,263 |
+| Restaurant | 220 → 220 | 384,473 → 384,503 | 218 → 218 | 377,903 → 377,933 |
+| Villas | 107 → 107 | 237,529 → 237,559 | 106 → 106 | 232,089 → 232,119 |
+| Garden Villa | 92 → 92 | 229,947 → 229,977 | 88 → 88 | 224,481 → 224,511 |
+| Lagoon Villa | 94 → 93 | 232,247 → 232,265 | 85 → 85 | 224,009 → 224,039 |
+| Conference | 94 → 94 | 242,155 → 242,185 | 100 → 100 | 260,135 → 260,165 |
+| Fitness | 144 → 144 | 279,173 → 279,203 | 140 → 140 | 265,269 → 265,299 |
+
+| Additional view | Draw calls | Triangles |
+| --- | ---: | ---: |
+| Restaurant arrival, third person, 21:00 | 224 → 224 | 388,613 → 388,643 |
+| Conference back row | 64 → 64 | 198,975 → 199,005 |
+| Stage | 63 → 63 | 198,575 → 198,605 |
+| Lectern | 63 → 63 | 198,575 → 198,605 |
+| Restaurant looking out | 118 → 117 | 265,353 → 265,379 |
+| Reception gallery | 227 → 230 | 345,771 → 345,807 |
+| Restaurant forecourt | 215 → 215 | 375,585 → 375,615 |
+| Restaurant forecourt, 21:00 | 219 → 219 | 379,725 → 379,755 |
+| Aerial | 340 → 343 | 459,473 → 459,509 |
+| Aerial, 21:00 | 344 → 347 | 463,613 → 463,649 |
 
 ## Architectural redesign — Stage G0–G9 (27 December 2026, build 4.9.0, uncommitted)
 

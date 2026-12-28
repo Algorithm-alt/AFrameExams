@@ -42,8 +42,11 @@
     signLagoonVilla: 'sign-lagoon-villa.png',
     signConference: 'sign-conference.png',
     signFitness: 'sign-fitness.png',
-    signPresentation: 'sign-presentation.png',
+    signPresentation: 'sign-presentation.png?v=4.9.1',
     artHaven: 'art-haven.png',
+    artPalms: 'art-palms.png',
+    artKente: 'art-kente.png',
+    artWaves: 'art-waves.png',
     skyDay: 'sky-day.png',
     skyNight: 'sky-night.png',
     // v4.9 world-mapped surface set (tools/generate-textures.py surfaces).
@@ -358,6 +361,9 @@
     signFitness: { basic: true, map: 'signFitness', transparent: true, alphaTest: 0.05, side: 'double', depthWrite: false, fog: false },
     signPresentation: { basic: true, map: 'signPresentation', side: 'double', fog: false },
     artHaven: { basic: true, map: 'artHaven', side: 'double', fog: false },
+    artPalms: { basic: true, map: 'artPalms', side: 'double', fog: false },
+    artKente: { basic: true, map: 'artKente', side: 'double', fog: false },
+    artWaves: { basic: true, map: 'artWaves', side: 'double', fog: false },
     cloud: {
       basic: true, map: 'cloud', transparent: true, opacity: 0.8, depthWrite: false, side: 'double',
       fog: false, color: '#ffffff', live: true,

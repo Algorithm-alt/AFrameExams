@@ -1062,7 +1062,9 @@
       box('signBoard',-6.8,3,16.54,6.3,1.4,0.08);
       signFrame(-6.8,3,16.54,6.3,1.4,0.08);
       sign('signReception',-6.8,3,16.6,6,1.17);
-      for(const x of [6,9,12]) sign('artHaven',x,2.5,16.35,2,2.5);
+      for (const [x,art] of [[6,'artPalms'],[9,'artKente'],[12,'artWaves']]) {
+        sign(art,x,2.5,16.35,2,2.5);
+      }
       // Concierge desk: fluted oak front, brass band and kick plate, marble top
       // (1.415 m, the service bell's base), with staff chairs behind and an orchid.
       furn(['counter',9,0.8,1.145],-4.5,0.27,21.6,180);
@@ -1625,7 +1627,9 @@
       // G3: mounted on the facade's head beam, 0.5 m further back and 0.4 m lower than
       // before (it hung in front of the old ceiling edge), so it reads in full below the
       // veranda's eave from the forecourt; 2.92 m clear above the open entrance.
-      box('signBoard',cx,3.6,10.82,6.7,1.36,0.1);
+      // Use the rear 2 cm of the board for the slatted lining, inside the same frame.
+      box('slats',cx,3.6,10.78,6.7,1.36,0.02);
+      box('signBoard',cx,3.6,10.83,6.7,1.36,0.08);
       signFrame(cx,3.6,10.82,6.7,1.36,0.1);
       sign('signDining',cx,3.6,10.88,6.4,1.25);
       // Serving bar: fluted counter with a brass foot rail, back bar of walnut and oak
@@ -1862,7 +1866,7 @@
       box('paving',-46.5,0.03,-58.3,2.8,0.055,4.4);
       box('hedge',-55.5,1,-68.5,0.8,2,15);
       box('hedge',-37,1,-75.8,36,2,0.8);
-      for (const x of [-24,-32,-46,-53]) {
+      for (const x of [-24,-32,-48.55,-53]) {
         cyl('metalDark',x,0.45,-53.2,0.08,0.9);
         box('lantern',x,1.0,-53.2,0.26,0.42,0.26);
         cyl('gold',x,1.24,-53.2,0.18,0.06);
@@ -2383,8 +2387,12 @@
       box('lampCool',38,0.8,-44.36,13.9,0.025,0.02);
       for (const [x,top] of [[45.25,0.71],[45.65,0.49]]) box('deckWood',x,(top+0.27)/2,-45.7,0.4,top-0.27,1.0);
       block(45.45,-45.7,0.8,1.0,'step');
-      box('signBoard',38,3.15,-46.9,10.6,4.6,0.1);
-      sign('signPresentation',38,3.15,-46.82,10.1,4.35);
+      // 12:5 artwork, with a 7 cm surround and 12.25 cm clear to deck and beam.
+      // Board and side panels sit against the rear wall (inside face z = -46.95).
+      const screenY=(0.925+4.21)/2;
+      box('signBoard',cx,screenY,-46.91,7.1,3.04,0.08);
+      sign('signPresentation',cx,screenY,-46.864,6.96,2.9);
+      for (const s of sides) box('slats',cx+s*5.25,screenY,-46.93,3,3.04,0.04);
       furn('lectern',32.8,0.925,-45.35,180);
       block(32.8,-45.35,0.7,0.6,'lectern');
       // 32 seats in four rows of training desks (rows moved 0.5 m back to clear the
@@ -2641,12 +2649,12 @@
       streetLamp(2.5,-10);
       for (const z of [-6,-20,-34,-48]) streetLamp(-15.5,z);   // villa walk
       streetLamp(-20.2,-57.2);      // villa forecourt
-      streetLamp(-38,-52.6);
+      streetLamp(-43.55,-52.45);    // between the villa sign and the Lagoon approach
       streetLamp(-54.6,-57.2);
       streetLamp(35.6,-9.5);        // conference walk
-      streetLamp(40.4,-17.5);
+      streetLamp(40.4,-14.3);       // clear of the conference information board
       streetLamp(-21.5,-27.4);      // fitness walk
-      streetLamp(-28,16.7);         // restaurant forecourt
+      streetLamp(-33.55,15.82);     // west side of the paved restaurant forecourt
       streetLamp(29.6,17.6);        // pool forecourt
       light(0,3.6,50,16);
       light(-15.6,3.6,-13,14);
