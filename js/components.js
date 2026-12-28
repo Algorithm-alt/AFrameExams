@@ -390,6 +390,9 @@
         cloudNight: new THREE.Color('#39445e'),
         waterDay: new THREE.Color('#2f9fb8'),
         waterNight: new THREE.Color('#1b4a63'),
+        // Conference lantern diffuser: daylight by day, a warm cove glow at night.
+        lanternDay: new THREE.Color('#f2f6ff'),
+        lanternNight: new THREE.Color('#ffd29c'),
       };
       this.tmp = new THREE.Color();
       this.tmp2 = new THREE.Color();
@@ -555,6 +558,9 @@
       if (lampCool) lampCool.emissiveIntensity = 0.25 + night * 1.05;
       const lantern = R.materials.getLive('lantern');
       if (lantern) lantern.emissiveIntensity = 0.25 + night * 1.35;
+      // Fabric lamp shades (v4.9 furniture): a soft daytime glow, warm at night.
+      const lampShade = R.materials.getLive('lampShade');
+      if (lampShade) lampShade.emissiveIntensity = 0.12 + night * 0.95;
       // Street lamps switch on through dusk; their ground glow is drawn only when lit.
       const dusk = smoothstep(0.15, 0.75, night);
       const streetLamp = R.materials.getLive('streetLamp');
@@ -571,6 +577,35 @@
       }
       const water = R.materials.getLive('water');
       if (water) water.color.copy(C.waterDay).lerp(C.waterNight, night * 0.55);
+
+      // --- v4.9 sky sheen: the reflected sky follows the hemisphere and fog colours ---
+      if (R.materials.setSky && refs.hemi && refs.hemi.components.light) {
+        const hemi = refs.hemi.components.light.light;
+        this.tmp2.copy(hemi.groundColor).multiplyScalar(0.7);
+        R.materials.setSky(hemi.color, sceneObj && sceneObj.fog ? sceneObj.fog.color : hemi.color, this.tmp2);
+      }
+      // --- v4.9 architectural night lighting (emissive and additive, no lights) ---
+      // Glazing catches the warm interior light after dusk.
+      const glass = R.materials.getLive('glass');
+      if (glass) glass.emissiveIntensity = dusk * 0.3;
+      const glassDark = R.materials.getLive('glassDark');
+      if (glassDark) glassDark.emissiveIntensity = dusk * 0.28;
+      // Canopy downlights: ground spill and soffit glare.
+      for (const [name, peak] of [['downPool', 0.5], ['downHalo', 0.55]]) {
+        const m = R.materials.getLive(name);
+        if (m) {
+          m.opacity = peak * dusk;
+          m.visible = dusk > 0.01;
+        }
+      }
+      // Conference light well: diffuser and plaster lining.
+      const diffuser = R.materials.getLive('skylight');
+      if (diffuser) {
+        diffuser.emissiveIntensity = 0.3 + s * 0.42;
+        diffuser.emissive.copy(C.lanternNight).lerp(C.lanternDay, s);
+      }
+      const wellPlaster = R.materials.getLive('wellPlaster');
+      if (wellPlaster) wellPlaster.emissiveIntensity = 0.1 + s * 0.17;
 
       // --- warm interior / pool lights ---
       for (let i = 0; i < refs.nightLights.length; i++) {

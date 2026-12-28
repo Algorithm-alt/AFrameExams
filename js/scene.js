@@ -8,6 +8,7 @@
     await frame();
     const world=R.builders.buildWorld();
     R.builders.batches=world.batches;
+    R.builders.furniture=world.furniture;
     const start=R.navigation.START;
     const template=document.createElement('template');
     // F is the drone key: A-Frame's own F-to-enter-VR shortcut (which pins the canvas
@@ -44,7 +45,28 @@
       },{once:true});
       el.addEventListener('model-error',()=>reject(new Error(`Could not load ${el.dataset.model}.glb`)),{once:true});
     }));
-    pending.push(new Promise(resolve=>scene.addEventListener('renderstart',resolve,{once:true})));
+    // Stage E: before the first frame, hold the render loop and compile every shader
+    // program (asynchronously where KHR_parallel_shader_compile is available). This
+    // also sets up the lights first, so the first shadow pass does not compile its
+    // depth programs for an empty light list and then again for the real one.
+    // The two sky domes load their images asynchronously; wait for them (they are in
+    // the browser cache from the texture preload) so the night sky, hidden by day,
+    // is compiled with its map now rather than at dusk.
+    const skyReady=id=>new Promise(done=>{
+      const el=scene.querySelector(id), mesh=el && el.getObject3D('mesh');
+      if (!el || (mesh && mesh.material.map && mesh.material.map.image)) { done(); return; }
+      el.addEventListener('materialtextureloaded',done,{once:true});
+      setTimeout(done,4000);
+    });
+    pending.push(new Promise(resolve=>scene.addEventListener('renderstart',()=>{
+      const renderer=scene.renderer;
+      if (!renderer.compileAsync || !scene.camera) { resolve(); return; }
+      renderer.setAnimationLoop(null);
+      Promise.all([skyReady('#sky-day'),skyReady('#sky-night')])
+        .then(()=>renderer.compileAsync(scene.object3D,scene.camera))
+        .catch(err=>console.warn('[scene] Shader precompile skipped:',err))
+        .then(()=>{ renderer.setAnimationLoop(scene.render); resolve(); });
+    },{once:true})));
     R.interactions.bind(scene);
     let timeout;
     try {

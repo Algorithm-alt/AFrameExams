@@ -1,8 +1,26 @@
 # Algorithm Oasis Resort
-
 *Where Luxury Meets Tranquility.*
 
-A hospitality website and A-Frame 1.7.0 walking tour of a fictional tropical resort with seven facilities: Grand Reception, Pool & Poolside, Tropical Garden, The Canopy Restaurant, Luxury Villas, Conference & Events Centre, and Fitness & Wellness Centre. Milestone 4 adds an animated guest and three camera modes: a third-person chase camera (the default), a first-person eye-level view, and a free aerial drone view (build 4.8.0). The two guest perspectives share one walking body; the drone is a separate camera that leaves the guest where it stands. First person has view-relative movement (lower strafing and backpedalling speeds, forward-only running), a spring-smoothed eye over stairs and steps with a short landing dip, optional distance-driven bob and idle sway, smoothed look, an eased V switch that blends position and view direction, and a centre reticle for selecting objects during mouse look. Five comfort options (walking bob, look sensitivity, look smoothing, instant perspective switch, and sprint view widening with the landing dip) sit under **Tour guide → Comfort** and follow the system reduced-motion preference. Guests can climb the Lagoon Villa staircase to its upper floor and balcony, and street lamps light the paths at night. The project is still in development.
+A hospitality website and A-Frame 1.7.0 walking tour of a fictional tropical resort with seven facilities: Grand Reception, Pool & Poolside, Tropical Garden, The Canopy Restaurant, Luxury Villas, Conference & Events Centre, and Fitness & Wellness Centre. Milestone 4 adds an animated guest and three camera modes: a third-person chase camera (the default), a first-person eye-level view, and a free aerial drone view (build 4.8.0). The two guest perspectives share one walking body; the drone is a separate camera that leaves the guest where it stands. First person has view-relative movement (lower strafing and backpedalling speeds, forward-only running), a spring-smoothed eye over stairs and steps with a short landing dip, optional distance-driven bob and idle sway, smoothed look, an eased V switch that blends position and view direction, and a centre reticle for selecting objects during mouse look. Five comfort options (walking bob, look sensitivity, look smoothing, instant perspective switch, and sprint view widening with the landing dip) sit under **Tour guide → Comfort** and follow the system reduced-motion preference. Guests can climb the Lagoon Villa staircase to its upper floor and balcony, and street lamps light the paths at night. **Current build: 4.9.0** (visual polish, below). It is complete and verified locally, but it has not been released or deployed.
+
+## Visual polish (build 4.9.0)
+
+Build 4.9.0 improves the look of the resort. Layout, movement, cameras and interactions are unchanged.
+
+- **Materials:**
+  - procedural texture maps (boards, slats, stone, marble, timber, roof tiles and seams, thatch, fabric, rattan, foliage, bark, mulch and fine grass), with normal maps and a large-scale variation layer to break up repetition;
+  - world-space mapping on instanced paving and walls;
+  - an analytic sky sheen on glass and water.
+- **Architecture:** refined roofs and eaves, recessed entrance downlights, warm window glow at night and the conference light well.
+- **Furniture:** a shared, merged furniture library (`js/furniture.js`) fits out both villa interiors, the restaurant, bar, reception, conference foyer and hall, the pool bar and the fitness and wellness centre, with colliders on the larger pieces.
+- **Landscaping:** planting beds with mulch borders, layered shrubs and blossoms, and textured boundary trees and hedges. Night planting stays subdued, with no garden uplights.
+- **Performance:**
+  - every shader program is compiled before the first frame, instead of one at a time during it;
+  - double-sided transparent finishes draw in one pass;
+  - tinted instances share their shader programs;
+  - hidden shrub faces are removed.
+
+  Section *Verification and performance* in [project status](PROJECT_STATUS.md) gives the measured results.
 
 ## Start the application
 
@@ -61,6 +79,14 @@ You can walk and look around while the guide is paused. Choosing a destination o
 - **Collision is approximate:** bodies and cameras use boxes and spheres from a shared index. Small decorations, plants and individual fronds are not solid; sloped roofs are treated as boxes in the drone view. Swimming is not simulated.
 - **VR:** not offered. Headset controls are future work, and A-Frame's F-to-enter-VR shortcut is turned off because F is the drone key.
 - **Manual testing outstanding:** camera and flight feel are tuned by measurement in headless Chrome. They still need manual checks in a real browser, with real pointer lock and on physical touch devices. Other browser engines and sustained frame rates are untested.
+- **Performance measured in software only:**
+  - load times and draw-call figures come from headless Chrome's software renderer (SwiftShader);
+  - no physical GPU, tablet or phone has been measured;
+  - the 15 night lamps add work to every lit surface.
+- **Visual simplifications:**
+  - glass and water reflect an analytic sky, not the surrounding buildings;
+  - signs do not glow at night;
+  - loungers, umbrellas and palms are the original models.
 - **QA timing:** some real-time QA checks can time out when the machine is under heavy load. See [project status](PROJECT_STATUS.md).
 - **Bookings:** enquiries are local drafts only; no booking is made (see above).
 

@@ -13,19 +13,124 @@
   const board = (mat,w,h,z) => part(mat, `plane; width: ${w}; height: ${h}`,0,0,z);
   const hit = (r,h) => group(`geometry="primitive: cylinder; radius: ${r}; height: ${h}" material="transparent: true; opacity: 0; depthWrite: false"`, '');
 
-  function buildWorld() {
+  // `extend` (optional) receives the Stage G architectural kit after the resort is
+  // built; scene.js passes nothing. It is the seam used by out-of-repo test scenes.
+  function buildWorld(extend) {
     const batches = new Map();
     const attrs = [];
     const unit = new T.Object3D();
     // Reuse unit geometry. Dimensions, pitch and yaw are baked into instance matrices.
-    function mesh(shape, mat, x,y,z, w,h,d, yaw=0, pitch=0, roll=0) {
-      const key = shape + ':' + mat;
-      if (!batches.has(key)) batches.set(key, {shape, mat, matrices: []});
+    // `geo` ({key, spec}) gives a batch its own unit geometry (roofs); the shape name
+    // still decides how the collision index reads it. `cast: false` (Stage G) puts the
+    // part in a separate batch of the same material that casts no sun shadow.
+    function mesh(shape, mat, x,y,z, w,h,d, yaw=0, pitch=0, roll=0, geo=null, cast=true) {
+      const key = shape + ':' + mat + (geo ? ':' + geo.key : '') + (cast ? '' : ':noshadow');
+      if (!batches.has(key)) batches.set(key, cast ? {shape, mat, geo: geo && geo.key, spec: geo && geo.spec, matrices: []}
+        : {shape, mat, geo: geo && geo.key, spec: geo && geo.spec, noShadow: true, matrices: []});
       unit.position.set(x,y,z);
       unit.rotation.set(pitch*rad,yaw*rad,roll*rad,'YXZ');
       unit.scale.set(w,h,d);
       unit.updateMatrix();
       batches.get(key).matrices.push(unit.matrix.clone());
+    }
+    // Stage G1: instance spanned by the world edge vectors ex, ey, ez about centre c
+    // (triangular lining panels in an arbitrary plane); batch keys as mesh().
+    const basis = new T.Matrix4(), ea = new T.Vector3(), eb = new T.Vector3(), ec = new T.Vector3();
+    function oriented(shape, mat, c, ex, ey, ez, cast=true) {
+      const key = shape + ':' + mat + (cast ? '' : ':noshadow');
+      if (!batches.has(key)) batches.set(key, cast ? {shape, mat, geo: null, spec: null, matrices: []}
+        : {shape, mat, geo: null, spec: null, noShadow: true, matrices: []});
+      basis.makeBasis(ea.set(...ex), eb.set(...ey), ec.set(...ez)).setPosition(c[0], c[1], c[2]);
+      batches.get(key).matrices.push(basis.clone());
+    }
+    // Instance with a ready-made matrix (oriented details such as blossoms).
+    function place(shape, mat, matrix) {
+      const key = shape + ':' + mat;
+      if (!batches.has(key)) batches.set(key, {shape, mat, geo: null, spec: null, matrices: []});
+      batches.get(key).matrices.push(matrix);
+    }
+    // Box of cross-section w x h running from point a to point b. `shape` and `cast`
+    // (Stage G kit) pass through to mesh(); the defaults are the original box.
+    function beam(mat,a,b,w,h,shape='box',cast=true) {
+      const dx=b[0]-a[0], dy=b[1]-a[1], dz=b[2]-a[2], run=Math.hypot(dx,dz);
+      mesh(shape,mat,(a[0]+b[0])/2,(a[1]+b[1])/2,(a[2]+b[2])/2,w,h,Math.hypot(run,dy),
+        Math.atan2(dx,dz)/rad,-Math.atan2(dy,run)/rad,0,null,cast);
+    }
+    /*
+     * Roof: a closed hipped shell over a w x d footprint, base y0, height h. Every
+     * slope rises at the same pitch from a thick eave (`eave` m) to a ridge, or to a
+     * flat top when `inset` is less than half the depth (truncated hip). `skirt`
+     * leaves the bottom of the box empty: an upper tier rising out of a lower roof.
+     * `hole` ([x0,x1,z0,z1], local) cuts a light well through soffit and top.
+     * `open` ([x0,x1,z0,z1], local; Stage G) cuts only the soffit, over a room whose
+     * raked ceiling (vault()) rises into the roof; the room's lining and gable infill
+     * close it from below. `top: false` (Stage G) leaves a truncated hip without its
+     * flat top: the lower tier of a two-tier roof whose raised upper tier (with an
+     * `open` soffit) lets a raked ceiling continue up into it.
+     * Each roof stays a 'hip' instance spanning y0..y0+h, so the collision index
+     * reads it as the same bounding box as the old frustum roofs. `caps` adds hip
+     * and ridge capping.
+     */
+    function roof(mat,x,y0,z,w,d,h,o={}) {
+      const s=Math.min(o.inset ?? Math.min(w,d)/2, Math.min(w,d)/2), e=o.eave ?? .12, skirt=o.skirt ?? 0;
+      if (o.hole && o.open) throw kitError('roof: use either hole or open');
+      const spec={w,d,h,s,e,skirt,hole:o.hole||null};
+      if (o.open) spec.open=o.open;
+      if (o.top===false) spec.top=false;
+      const key=[w,d,h,s,e,skirt,...(o.hole||[])].map(v=>+v.toFixed(3)).join(',')+
+        (o.open ? '|open:'+o.open.map(v=>+v.toFixed(3)).join(',') : '')+(o.top===false ? '|notop' : '');
+      mesh('hip',mat,x,y0+h/2,z,w,h,d,0,0,0,{key,spec});
+      if (!o.caps) return;
+      const hx=Math.max(0,w/2-s), hz=Math.max(0,d/2-s), ye=y0+skirt+e, yt=y0+h+.04;
+      const [cw,ch]=o.capSize || [.24,.12];
+      for (const sx of sides) for (const sz of sides) {
+        beam(o.caps,[x+sx*w/2,ye,z+sz*d/2],[x+sx*hx,yt,z+sz*hz],cw,ch);
+      }
+      if (hx>.01 && hz<.01) beam(o.caps,[x-hx,yt,z],[x+hx,yt,z],cw,ch);
+      else if (hz>.01 && hx<.01) beam(o.caps,[x,yt,z-hz],[x,yt,z+hz],cw,ch);
+      else if (hx>.01 && hz>.01 && o.topCaps!==false) {
+        for (const sz of sides) beam(o.caps,[x-hx,yt,z+sz*hz],[x+hx,yt,z+sz*hz],cw,ch);
+        for (const sx of sides) beam(o.caps,[x+sx*hx,yt,z-hz],[x+sx*hx,yt,z+hz],cw,ch);
+      }
+    }
+    /*
+     * Furniture (js/furniture.js). furn() places a kit: its parts are collected per
+     * facility (`zone`) and finish, then merged into one mesh each by
+     * resort-architecture. Every solid slot also adds a hidden box with the slot's
+     * bounds to the collision/camera index, exactly as a batched box would; loose
+     * slots (cushions, place settings, lamp shades) stay out of the index. Walking
+     * collision still comes from explicit block() colliders.
+     */
+    let zone = 'site';
+    const furniture = new Map();
+    // Only furniture in the open air casts sun shadows; indoors it sits in the roof's
+    // shadow anyway, so casting would just redraw it in the shadow pass.
+    const OUTDOOR = new Set(['pool','garden']);
+    function indexBox(mat,x,y,z,w,h,d,yaw=0) {
+      const key = 'index:' + mat;
+      if (!batches.has(key)) batches.set(key, {shape:'box', mat, hidden:true, matrices: []});
+      unit.position.set(x,y,z);
+      unit.rotation.set(0,yaw*rad,0,'YXZ');
+      unit.scale.set(w,h,d);
+      unit.updateMatrix();
+      batches.get(key).matrices.push(unit.matrix.clone());
+    }
+    function furn(spec,x,y,z,yaw=0,o={}) {
+      const k = R.furniture.kit(spec), c = Math.cos(yaw*rad), s = Math.sin(yaw*rad);
+      const matrix = new T.Matrix4().makeRotationY(yaw*rad).setPosition(x,y,z);
+      for (const [slot,{geometry,size,centre}] of Object.entries(k.slots)) {
+        const mat = (o.mats && o.mats[slot]) || k.mats[slot];
+        const loose = k.loose.includes(slot);
+        // Finishes of one family share a material, tinted per vertex (js/materials.js).
+        const fam = R.materials.family(mat), group = fam ? fam.material : mat;
+        const key = zone + ':' + group;
+        if (!furniture.has(key)) furniture.set(key, {mat:group, outdoor:OUTDOOR.has(zone), items: []});
+        furniture.get(key).items.push({geometry, matrix, color: fam && fam.color});
+        if (!loose && o.index !== false) {
+          const [ox,oy,oz] = centre;
+          indexBox(mat,x+ox*c+oz*s,y+oy,z-ox*s+oz*c,size[0],size[1],size[2],yaw);
+        }
+      }
     }
     const box = (...args) => mesh('box', ...args);
     const ball = (m,x,y,z,r,sy=1) => mesh(m.startsWith('flower')?'bloom':'ball',m,x,y,z,r,r*sy,r);
@@ -54,16 +159,36 @@
       attrs.push(group(`${point(x,y,z)} data-night-light data-base-intensity="${power}"
         light="type: point; color: ${color}; intensity: 1; distance: 17; decay: 1.65"`,''));
     }
-    // 3.6 m street lamp: slim post, lantern globe and a warm pool of light on the
-    // ground. All parts are batched; the glow fades in with the day-night cycle.
+    // Recessed canopy downlight (v4.9 night lighting, no light source): a lit lens in
+    // the soffit at `ceil`, its glare on the soffit and its spill on the floor below
+    // (or at `spillZ` when the floor under the lens is a step edge). The glare and
+    // spill fade in at dusk with the street-lamp pools; the lens is the live 'lamp'.
+    // Stage G1: `tilt` (degrees, +z side down) sets the lens into a raked soffit, with a
+    // `halo` sized to fit between its rafters. tilt 0 draws exactly the v4.9 fitting.
+    function downlight(x,ceil,z,floor,spill=3.4,spillZ=z,tilt=0,halo=1.0) {
+      mesh('column','lamp',x,ceil-0.012,z,0.075,0.024,0.075,0,tilt);
+      mesh('column','gold',x,ceil-0.004,z,0.11,0.008,0.11,0,tilt);
+      mesh('plane','downHalo',x,ceil-0.03,z,halo,halo,1,0,90+tilt);
+      mesh('plane','downPool',x,floor+0.012,spillZ,spill,spill,1,0,-90);
+    }
+    // 3.6 m street lamp and a warm pool of light on the ground. All parts are batched;
+    // the glow fades in with the day-night cycle. Stage G8: an architectural lantern
+    // post on the unchanged collider and pole: a natural-stone base with a bronze band,
+    // a slim square dark-metal shaft, and a framed lantern (glowing glass between bronze
+    // corner mullions under a two-step metal roof, bronze finial). As before, nothing
+    // here is a camera obstacle: lamp-post metal is camera-ignored, the base is under
+    // 0.4 m and narrower than 0.4 m, trim is not indexed; the pole entry covers it.
     function streetLamp(x,z) {
-      cyl('lampPost',x,0.15,z,0.17,0.3);
-      cyl('lampPost',x,1.75,z,0.065,3.2);
-      cyl('gold',x,0.32,z,0.18,0.05);
-      cyl('lampPost',x,3.37,z,0.13,0.06);
-      ball('streetLamp',x,3.56,z,0.19,1.15);
-      cyl('lampPost',x,3.8,z,0.2,0.05);
-      cyl('gold',x,3.86,z,0.06,0.08);
+      const tr=(m,y,w,h,d,dx=0,dz=0)=>mesh('trim',m,x+dx,y,z+dz,w,h,d,0,0,0,null,false);
+      box('stone',x,0.19,z,0.36,0.38,0.36);
+      tr('bronze',0.395,0.3,0.03,0.3);
+      box('lampPost',x,1.85,z,0.13,2.9,0.13);                            // 0.40 .. 3.30
+      box('lampPost',x,3.29,z,0.3,0.04,0.3);
+      tr('streetLamp',3.48,0.22,0.34,0.22);
+      for (const sx of sides) for (const sz of sides) tr('bronze',3.48,0.03,0.34,0.03,sx*0.115,sz*0.115);
+      box('lampPost',x,3.675,z,0.36,0.05,0.36);
+      box('lampPost',x,3.73,z,0.22,0.06,0.22);
+      tr('bronze',3.8,0.05,0.08,0.05);
       mesh('plane','lightPool',x,0.1,z,11,11,1,0,-90);
       block(x,z,0.34,0.34,'lamp');
       poles.push({x,z,r:0.09,top:3.9});
@@ -82,8 +207,43 @@
       attrs.push(group(`${point(x,y+1.1,z)} rotation="-9 ${yaw} 0" class="interactive" facility-info="facility: ${id}"
         interactive-object="action: info; label: ${R.getFacility(id).shortName} information"`,face));
       cyl('woodDark',x,y+0.45,z,0.085,0.9);
-      cyl('stoneDark',x,y+0.05,z,0.38,0.1);
       block(x,z,1,0.48,'directory',yaw);
+      // Stage G8 (replaces the round stone disc, which was outside the index): a dark
+      // stone plinth, twin dark-timber posts behind the tilted face and a timber hood
+      // with a bronze edge. All trim, inside the board's 1 x 0.48 collider except the
+      // hood's ends (6 cm), above head height.
+      const F=frame(x,z,yaw);
+      F.part('trim','stoneDark',0,y+0.11,-0.02,0.96,0.22,0.4,0,0,0,false);
+      for (const su of sides) F.part('trim','woodDark',su*0.42,y+1.04,-0.16,0.09,1.64,0.09,0,0,0,false);
+      F.part('trim','woodDark',0,y+1.9,-0.08,1.12,0.07,0.36,0,0,0,false);
+      F.part('trim','bronze',0,y+1.855,0.1,1.12,0.02,0.02,0,0,0,false);
+    }
+    // Stage G8: dark-timber frame with a bronze fillet on both faces around a facility
+    // signboard (the w x h x d board box centred on x, y, z, its faces along z). Trim.
+    function signFrame(x,y,z,w,h,d) {
+      const t=0.07, D=d+0.04, tr=(m,px,py,pz,a,b,c)=>mesh('trim',m,px,py,pz,a,b,c,0,0,0,null,false);
+      for (const sy of sides) tr('woodDark',x,y+sy*(h/2+t/2),z,w+2*t,t,D);
+      for (const sx of sides) tr('woodDark',x+sx*(w/2+t/2),y,z,t,h,D);
+      for (const sz of sides) {
+        const fz=z+sz*(d/2+0.006);
+        for (const sy of sides) tr('bronze',x,y+sy*(h/2-0.03),fz,w-0.06,0.012,0.008);
+        for (const sx of sides) tr('bronze',x+sx*(w/2-0.03),y,fz,0.012,h-0.048,0.008);
+      }
+    }
+    // Stage G8 wayfinding: timber finger blades on an existing lamp post at a path
+    // junction, each carrying a facility's own sign artwork on both faces and a bronze
+    // point. blades: [artwork, dx, dz (direction of travel), level 0 | 1]. The blades
+    // sit at 2.73-3.22 m, above head height and under the lantern; trim and planes only.
+    function fingerpost(x,z,blades) {
+      const L=1.2, H=0.22;
+      for (const level of new Set(blades.map(b=>b[3]))) mesh('trim','bronze',x,2.84+level*0.27,z,0.17,0.05,0.17,0,0,0,null,false);
+      for (const [art,dx,dz,level] of blades) {
+        const n=Math.hypot(dx,dz), ux=dx/n, uz=dz/n, y=2.84+level*0.27, yaw=Math.atan2(-uz,ux)/rad;
+        const at=s=>[x+ux*s, z+uz*s], [cx,cz]=at(0.085+L/2), [tx,tz]=at(0.085+L), [ax,az]=at(0.085+L/2-0.04);
+        mesh('trim','woodDark',cx,y,cz,L,H,0.05,yaw,0,0,null,false);
+        mesh('trim','bronze',tx,y,tz,H*0.71,H*0.71,0.054,yaw,0,45,null,false);
+        for (const s of sides) sign(art,ax-uz*s*0.028,y,az+ux*s*0.028,1.04,0.203,s>0 ? yaw : yaw+180);
+      }
     }
     function foliage(x,z,size=1,y=0) {
       for (let i=0;i<9;i++) {
@@ -108,22 +268,19 @@
       box('woodDark',x,y+0.5+h+0.1,z,0.8,0.2,0.8);
       block(x,z,0.65,0.65,'column');
     }
+    // Furniture finishes: structural timber names map to the finer furniture timbers.
+    const FINISH = {woodDark:'walnut', woodLight:'oak', wood:'teak'};
+    // Chairs face -z at yaw 0 (back towards +z). A metal frame gives the slim
+    // conference chair; timber frames give the dining chair with a cane back.
     function chair(x,y,z,yaw=0,cushion='fabricIvory',frame='woodDark') {
-      const c=Math.cos(yaw*rad), s=Math.sin(yaw*rad);
-      const at=(ox,oy,oz)=>[x+ox*c+oz*s,y+oy,z-ox*s+oz*c];
-      for (const ox of [-0.19,0.19]) for (const oz of [-0.19,0.19]) {
-        box(frame,...at(ox,0.23,oz),0.045,0.46,0.045,yaw);
-      }
-      box(frame,...at(0,0.47,0),0.48,0.05,0.47,yaw);
-      box(cushion,...at(0,0.515,0.01),0.42,0.045,0.4,yaw);
-      for (const ox of [-0.19,0.19]) box(frame,...at(ox,0.73,0.21),0.045,0.5,0.045,yaw);
-      box(frame,...at(0,0.76,0.22),0.44,0.085,0.032,yaw);
-      box(frame,...at(0,0.93,0.22),0.44,0.075,0.032,yaw);
+      if (frame==='metalDark') furn('confChair',x,y,z,yaw,{mats:{shell:cushion}});
+      else furn('diningChair',x,y,z,yaw,{mats:{seat:cushion,frame:FINISH[frame]||frame}});
     }
+    // Tables 1.2 m and longer are four-legged dining tables; smaller ones are round
+    // pedestal tables (diameter = the smaller side).
     function table(x,y,z,w=1.8,d=0.9,top='wood') {
-      box(top,x,y+0.75,z,w,0.06,d);
-      box('metalDark',x,y+0.38,z,0.12,0.72,0.12);
-      box('stoneDark',x,y+0.03,z,0.55,0.05,0.55);
+      if (w>=1.2) furn(['diningTable',w,d],x,y,z,0,{mats:{wood:FINISH[top]||top}});
+      else furn(['cafeTable',Math.min(w,d)/2],x,y,z,0,{mats:{top:FINISH[top]||top}});
     }
     function diningSet(x,y,z) {
       table(x,y,z);
@@ -131,8 +288,7 @@
         chair(x+ox,y,z-0.82,180,'fabricTeal');
         chair(x+ox,y,z+0.82,0,'fabricTeal');
       }
-      cyl('gold',x,y+0.83,z,0.05,0.12);
-      ball('flowerWhite',x,y+0.99,z,0.1,0.72);
+      furn('tableSetting',x,y+0.76,z);
       block(x,z,2.9,2.5,'table');
     }
     function villaDoor(id,x,z,label) {
@@ -146,15 +302,494 @@
         interactive-object="action: door; label: ${label}; hoverScale: 1"
         door-interaction="width: 1.6; openAngle: -100"`,panel));
     }
-    function flowerStrip(x,z,count,yaw=0,step=0.72) {
+    /*
+     * Planting border (v4.9; replaces the rows of faceted spheres with gem flowers).
+     * Along a line of `count` positions `step` apart, centred on (x, z): a mulched bed
+     * with a stone kerb, then a layered, deterministic mix per position of lobed
+     * broadleaf mounds in four foliage tones, flowering shrubs carrying five-petal
+     * blossoms on their upper face (bougainvillea, hibiscus, frangipani palettes),
+     * spiky tropical accents (frond clusters) and low groundcover along the edges.
+     * Nothing here is in the collision or camera index, exactly as before.
+     */
+    let bedSeed=1;
+    const TONES=['shrub','shrub','shrubDark','shrubDark','shrubLime','shrubBronze'];
+    const PALETTES=[['flowerMagenta','flowerPink'],['flowerRed','flowerCoral'],['flowerWhite','flowerGold'],['flowerPink','flowerWhite']];
+    function border(x,z,count,yaw=0,step=0.72,y=0) {
+      let st=(bedSeed++)*2654435761%2147483647||7;
+      const rnd=()=>((st=(st*16807)%2147483647)-1)/2147483646;
       const c=Math.cos(yaw*rad), s=Math.sin(yaw*rad);
+      const at=(u,v)=>[x+u*c+v*s, z-u*s+v*c];     // u along the bed, v across it
+      const len=(count-1)*step+1.1, palette=PALETTES[Math.floor(rnd()*PALETTES.length)];
+      box('mulch',x,y+0.018,z,len,0.035,1.3,yaw);
+      for (const v of [-0.68,0.68]) {
+        const [kx,kz]=at(0,v);
+        box('stoneDark',kx,y+0.04,kz,len+0.1,0.08,0.07,yaw);
+      }
       for (let i=0;i<count;i++) {
-        const px=x+(i-(count-1)/2)*step*c, pz=z-(i-(count-1)/2)*step*s;
-        ball(i%2?'leaf':'leafDark',px,0.36,pz,0.58,0.85);
-        for (let j=0;j<4;j++) ball(['flowerPink','flowerWhite','flowerGold'][i%3],
-          px+Math.sin(j*7+i)*0.33,0.8,pz+Math.sin(j*2+i)*0.28,0.095,0.75);
+        const u=(i-(count-1)/2)*step+(rnd()-0.5)*0.12, v=(rnd()-0.5)*0.3;
+        const [px,pz]=at(u,v);
+        if (i%4===2 && count>2) {
+          // Tropical accent: an upright frond cluster over a low mound.
+          foliage(px,pz,0.46+rnd()*0.16,y);
+          mesh('shrubLow','shrubDark',px,y+0.12,pz,0.42,0.3,0.42,rnd()*360);
+        } else {
+          const r=0.58+rnd()*0.16, sy=0.82+rnd()*0.16, tone=TONES[Math.floor(rnd()*TONES.length)];
+          const cy=y+r*sy*0.6;
+          mesh(rnd()<0.5?'shrubA':'shrubB',tone,px,cy,pz,r,r*sy,r,rnd()*360);
+          if ((tone==='shrub' || tone==='shrubDark') && rnd()<0.7) {
+            const n=6+Math.floor(rnd()*3);
+            for (let j=0;j<n;j++) {
+              // Blossoms on the upper face, tilted outwards.
+              const a=rnd()*Math.PI*2, el=0.35+rnd()*0.8, ce=Math.cos(el), se=Math.sin(el);
+              const bx=px+Math.sin(a)*ce*r*0.92, bz=pz+Math.cos(a)*ce*r*0.92, by=cy+se*r*sy*0.92;
+              const size=0.09+rnd()*0.035;
+              place('bloom',palette[j%2],new T.Matrix4().compose(new T.Vector3(bx,by,bz),
+                new T.Quaternion().setFromEuler(new T.Euler((Math.PI/2-el)*0.9,a,0,'YXZ')),
+                new T.Vector3(size,size,size)));
+            }
+          }
+        }
+        // Groundcover at the bed's edges, alternating sides between the shrubs.
+        if (i<count-1 || count===1) {
+          const [gx,gz]=at(u+step/2,(i%2?1:-1)*(0.38+rnd()*0.1));
+          mesh('shrubLow',rnd()<0.6?'shrubDark':'shrubLime',gx,y+0.08,gz,0.32+rnd()*0.08,0.2,0.32+rnd()*0.08,rnd()*360);
+        }
       }
     }
+    // `y` lifts the bed onto a paved forecourt (its top), so it is not buried in it.
+    const flowerStrip=(x,z,count,yaw=0,step=0.72,y=0)=>border(x,z,count,yaw,step,y);
+
+    /*
+     * Stage G architectural kit (G0): eave rafter tails, timber screens and louvres,
+     * entrance porticos, mono-pitch roof slabs, raked ceilings with exposed trusses,
+     * and a triangular infill. Every part goes through mesh(), so it joins the
+     * existing instanced batches (one draw call per shape and finish, shared shader
+     * programs). The shape name decides what the collision, camera and drone index
+     * (js/player.js indexWorld, which reads only 'box', 'hip' and 'column') sees:
+     *   'box'    indexed like every other box: a camera and drone obstacle, a ceiling
+     *            for headroom, and a walkable floor if it is low and in a paving finish;
+     *   'trim'   the same unit box, not indexed: small detail (rafter tails, louvre
+     *            blades, linings) that sits inside or under an indexed volume;
+     *   'wedge'  a right-triangular prism, not indexed: wedge() adds a hidden index box
+     *            over it (as furniture does) unless the volume is already covered.
+     * `cast: false` keeps a part out of the sun-shadow pass (interior structure, fine
+     * detail). Walking collision still comes only from block(); helpers add colliders
+     * only for columns, or for screens when asked. Nothing here is used by v4.9.
+     */
+    const kitError = msg => new Error('[architecture] ' + msg);
+    // Local frame at (x, z) turned by `yaw` degrees (as mesh()): u along local x,
+    // v along local z; part() places a mesh in it.
+    function frame(x,z,yaw=0) {
+      const c=Math.cos(yaw*rad), s=Math.sin(yaw*rad);
+      const at=(u,v)=>[x+u*c+v*s, z-u*s+v*c];
+      return {at, yaw, part(shape,mat,u,y,v,w,h,d,ly=0,pitch=0,roll=0,cast=true) {
+        const [px,pz]=at(u,v);
+        mesh(shape,mat,px,y,pz,w,h,d,yaw+ly,pitch,roll,null,cast);
+      }};
+    }
+    // Plan line a -> b ([x, z]): at(s, n) is s metres along it and n to its +n side,
+    // where +n is the local +x of a part yawed by `yaw` (local z runs along the line).
+    function line(a,b) {
+      const dx=b[0]-a[0], dz=b[1]-a[1], len=Math.hypot(dx,dz);
+      if (!(len>1e-6)) throw kitError('zero-length line');
+      const ux=dx/len, uz=dz/len;
+      return {len, ux, uz, yaw:Math.atan2(ux,uz)/rad, at:(s,n=0)=>[a[0]+ux*s+uz*n, a[1]+uz*s-ux*n]};
+    }
+    /*
+     * eaveRafters(mat, a, b, y, o): exposed rafter tails crossing the wall-plate line
+     * a -> b. They project `out` (0.6) beyond it on the side away from `from` ([x, z],
+     * usually the building centre; default the +n side) and run `back` (0.3) under the
+     * soffit. `y` is the top of the tails at the line; `pitch` (0) drops them outwards
+     * with the roof. `size` [width, depth] ([0.08, 0.14]), `spacing` (0.6) apart,
+     * starting `end` (spacing / 2) from either end. Default trim, no shadow. `clip`
+     * ([[s0, s1, out], ...], Stage G9) shortens the tails lying s0..s1 along a -> b to
+     * that `out` (where they would run into something hung on the plate). Returns
+     * the number of tails.
+     */
+    function eaveRafters(mat,a,b,y,o={}) {
+      const {spacing=0.6,out=0.6,back=0.3,size=[0.08,0.14],pitch=0,from=null,shape='trim',cast=false,clip=[]}=o;
+      if (!(spacing>0) || !(out>=0) || !(back>=0)) throw kitError('eaveRafters: spacing > 0, out and back >= 0');
+      const L=line(a,b), end=Math.min(o.end ?? spacing/2, L.len/2);
+      let side=1;
+      if (from) {
+        const [mx,mz]=L.at(L.len/2);
+        side=((from[0]-mx)*L.uz-(from[1]-mz)*L.ux)>0 ? -1 : 1;
+      }
+      const span=L.len-2*end, n=Math.floor(span/spacing+1e-6)+1, step=n>1 ? span/(n-1) : 0;
+      const fall=Math.tan(pitch*rad), cy=y-size[1]/2;
+      for (let i=0;i<n;i++) {
+        const s=n>1 ? end+i*step : L.len/2;
+        let reach=out;
+        for (const [s0,s1,o2] of clip) if (s>=s0 && s<=s1) reach=Math.min(reach,o2);
+        const [x0,z0]=L.at(s,-side*back), [x1,z1]=L.at(s,side*reach);
+        beam(mat,[x0,cy+back*fall,z0],[x1,cy-reach*fall,z1],size[0],size[1],shape,cast);
+      }
+      return n;
+    }
+    /*
+     * eaveRaftersRect(mat, x, z, w, d, y, o): tails along the edges of an axis-aligned
+     * w x d wall-plate rectangle centred on (x, z). `sides` picks edges ('n' -z, 's' +z,
+     * 'e' +x, 'w' -x; default 'nsew'); `corner` (0.45) keeps tails clear of the
+     * corners; `hips` adds a diagonal tail at each corner whose two edges have tails.
+     * Other options as eaveRafters(). Returns the number of tails.
+     */
+    function eaveRaftersRect(mat,x,z,w,d,y,o={}) {
+      const {sides:pick='nsew',corner=0.45,hips=false}=o, hw=w/2, hd=d/2;
+      const edges={n:[[x-hw,z-hd],[x+hw,z-hd]], s:[[x-hw,z+hd],[x+hw,z+hd]], w:[[x-hw,z-hd],[x-hw,z+hd]], e:[[x+hw,z-hd],[x+hw,z+hd]]};
+      let n=0;
+      for (const k of pick) {
+        if (!edges[k]) throw kitError(`eaveRaftersRect: unknown side '${k}'`);
+        n+=eaveRafters(mat,...edges[k],y,{...o,from:[x,z],end:corner});
+      }
+      if (hips) {
+        const {out=0.6,back=0.3,size=[0.08,0.14],pitch=0,shape='trim',cast=false}=o;
+        // A hip rafter falls tan(pitch)/sqrt(2) per metre of its diagonal run, so its
+        // tip meets the common tails' eave line.
+        const fall=Math.tan(pitch*rad), cy=y-size[1]/2, k=Math.SQRT1_2;
+        for (const [ex,ez,p,q] of [[-1,-1,'n','w'],[1,-1,'n','e'],[-1,1,'s','w'],[1,1,'s','e']]) {
+          if (!pick.includes(p) || !pick.includes(q)) continue;
+          const cx=x+ex*hw, cz=z+ez*hd;
+          beam(mat,[cx-ex*back*k,cy+back*fall*k,cz-ez*back*k],[cx+ex*out,cy-out*fall,cz+ez*out],size[0],size[1]*1.2,shape,cast);
+          n++;
+        }
+      }
+      return n;
+    }
+    /*
+     * screen(mat, a, b, y0, y1, o): timber screen on the plan line a -> b, y0 to y1.
+     *   type 'battens' (default): vertical members, `size` [width along, depth]
+     *     ([0.05, 0.09]) at `spacing` (0.12) centres;
+     *   type 'louvres': horizontal blades, `size` [chord, thickness] ([0.16, 0.03]),
+     *     `spacing` (0.2) apart vertically, tilted `tilt` (35) degrees about the line.
+     * `gaps` ([[s0, s1], ...], metres from a) stay open, e.g. doorways and routes.
+     * `frame` ({mat, size: [width, depth]}) frames each solid segment; `panels` (1)
+     * divides it into equal framed panels. `index`: 'proxy' (default) adds one hidden
+     * index box per segment, so the camera and drone see a solid panel (and never a
+     * doorway gap); 'members' indexes each member (they join the 'box' batches, no
+     * extra draw call); false leaves the screen out. `collide` (false) adds walking
+     * colliders per segment, split into pieces of at most 0.5 m on an oblique line
+     * (colliders are axis-aligned boxes). `cast` (true): slatted shadows.
+     * Returns {segments, members}.
+     */
+    function screen(mat,a,b,y0,y1,o={}) {
+      const louvres=o.type==='louvres';
+      if (o.type && !['battens','louvres'].includes(o.type)) throw kitError(`screen: unknown type '${o.type}'`);
+      const {spacing=louvres?0.2:0.12,size=louvres?[0.16,0.03]:[0.05,0.09],tilt=louvres?35:0,gaps=[],frame:fr=null,
+        panels=1,index='proxy',collide=false,cast=true}=o;
+      if (!(spacing>0) || !(y1>y0) || !(panels>=1)) throw kitError('screen: spacing > 0, y1 > y0 and panels >= 1');
+      const L=line(a,b), shape=index==='members' ? 'box' : 'trim', h=y1-y0;
+      const segs=[]; let s=0;
+      for (const [g0,g1] of [...gaps].sort((p,q)=>p[0]-q[0])) {
+        if (g0>s) segs.push([s,Math.min(g0,L.len)]);
+        s=Math.max(s,g1);
+      }
+      if (s<L.len) segs.push([s,L.len]);
+      // Member centred `sc` along the line: `along` x `hh` x `across`, rolled about the line.
+      const put=(m,sc,y,along,hh,across,roll=0)=>{
+        const [px,pz]=L.at(sc);
+        mesh(shape,m,px,y,pz,across,hh,along,L.yaw,0,roll,null,cast);
+      };
+      const [fw,fd]=fr ? (fr.size || [0.1,0.12]) : [0,0], fm=fr && (fr.mat || 'woodDark');
+      const ext=louvres ? size[0]*Math.cos(tilt*rad)+size[1]*Math.sin(tilt*rad) : size[1];
+      const out={segments:[],members:0};
+      for (const [s0,s1] of segs) {
+        const len=s1-s0;
+        if (len<0.02) continue;
+        out.segments.push([s0,s1]);
+        const P=(len-fw)/panels, iy0=y0+fw, iy1=y1-fw, ih=iy1-iy0;
+        if (fr) {
+          for (let k=0;k<=panels;k++) { put(fm,s0+fw/2+k*P,y0+h/2,fw,h,fd); out.members++; }
+          for (const y of [y0+fw/2,y1-fw/2]) { put(fm,(s0+s1)/2,y,len,fw,fd); out.members++; }
+        }
+        for (let k=0;k<panels;k++) {
+          const b0=s0+fw+k*P, b1=s0+(k+1)*P, B=b1-b0;
+          if (louvres) {
+            const vert=size[0]*Math.sin(tilt*rad)+size[1]*Math.cos(tilt*rad);
+            if (B<0.05 || ih<vert) continue;
+            const n=Math.floor((ih-vert)/spacing+1e-6)+1, start=iy0+(ih-(n-1)*spacing)/2;
+            for (let i=0;i<n;i++) { put(mat,(b0+b1)/2,start+i*spacing,B,size[1],size[0],tilt); out.members++; }
+          } else {
+            if (B<size[0]) continue;
+            const n=Math.floor((B-size[0])/spacing+1e-6)+1, start=b0+(B-(n-1)*spacing)/2;
+            for (let i=0;i<n;i++) { put(mat,start+i*spacing,iy0+ih/2,size[0],ih,size[1]); out.members++; }
+          }
+        }
+        const depth=Math.max(ext,fd), [cx,cz]=L.at((s0+s1)/2);
+        if (index==='proxy') indexBox(fr ? fm : mat,cx,y0+h/2,cz,depth,h,len,L.yaw);
+        if (collide && y0<2) {
+          const axis=Math.abs(L.ux)<1e-3 || Math.abs(L.uz)<1e-3, pieces=axis ? 1 : Math.ceil(len/0.5);
+          for (let k=0;k<pieces;k++) {
+            const [px,pz]=L.at(s0+(k+0.5)*len/pieces);
+            block(px,pz,Math.max(depth,0.1),len/pieces,'screen',L.yaw);
+          }
+        }
+      }
+      return out;
+    }
+    /*
+     * wedge(mat, x, y, z, w, h, d, yaw, o): right-triangular prism centred on its
+     * bounding box. Its right angle is at local (-w/2, -h/2): a vertical edge on the
+     * local -x side, the hypotenuse falling to +x; yaw + 180 mirrors it. `index` (true)
+     * adds a hidden index box over the bounds; `cast` (true).
+     * gable(mat, x, y0, z, w, h, d, yaw, o): isosceles infill, base w at y0, apex h
+     * above it, depth d (two wedges).
+     */
+    function wedge(mat,x,y,z,w,h,d,yaw=0,o={}) {
+      if (!(w>0 && h>0 && d>0)) throw kitError('wedge: w, h and d must be > 0');
+      mesh('wedge',mat,x,y,z,w,h,d,yaw,0,0,null,o.cast ?? true);
+      if (o.index ?? true) indexBox(mat,x,y,z,w,h,d,yaw);
+    }
+    function gable(mat,x,y0,z,w,h,d,yaw=0,o={}) {
+      const F=frame(x,z,yaw);
+      for (const su of sides) {
+        const [px,pz]=F.at(su*w/4,0);
+        wedge(mat,px,y0+h/2,pz,w/2,h,d,su>0 ? yaw : yaw+180,o);
+      }
+    }
+    /*
+     * shed(o): mono-pitch roof slab (skillion) or near-flat floating plane. Plan w x d
+     * (overhangs included) centred on (x, z), turned by `yaw`; it rises towards local
+     * +z at `pitch` degrees (0) from the underside height `low` at the low edge.
+     * `thickness` (0.25), `mat` ('seamRoof'). `soffit` ('ceilingWood', or false) lines
+     * the underside; `fascia` ({mat, h}) adds edge boards (plumb at the low and high
+     * edges, raked at the sides; `shape` 'box' (Stage G2) draws them in the finish's
+     * box batch instead of trim). The slab is a 'box', indexed by its bounding box like
+     * the existing roofs; lining and fascia are trim. Returns {low, high, rise,
+     * under(v)}: the underside height at local v (-d/2 .. d/2), for walls and infill.
+     */
+    function shed(o) {
+      const {x,z,yaw=0,w,d,low,pitch=0,thickness:t=0.25,mat='seamRoof',soffit='ceilingWood',fascia=null,cast=true}=o;
+      if (!(w>0 && d>0 && t>0) || !(Math.abs(pitch)<60) || !Number.isFinite(low)) throw kitError('shed: w, d, thickness > 0, finite low, |pitch| < 60');
+      const F=frame(x,z,yaw), tp=Math.tan(pitch*rad), cp=Math.cos(pitch*rad), sp=Math.sin(pitch*rad);
+      const under=v=>low+(v+d/2)*tp, slope=d/cp, lt=0.03, ym=under(0);
+      // The slab's underside runs through (v = +-d/2, under(v)); its centre is lifted
+      // t/2 along the normal (0, cos, -sin). mesh() pitch is negative for a rise to +z.
+      F.part('box',mat,0,ym+cp*t/2,-sp*t/2,w,t,slope,0,-pitch,0,cast);
+      if (soffit) F.part('trim',soffit,0,ym-cp*lt/2,sp*lt/2,w-0.02,lt,slope-0.02,0,-pitch,0,false);
+      if (fascia) {
+        const fh=fascia.h || 0.3, fd=0.04, fm=fascia.mat || 'woodDark', fs=fascia.shape || 'trim';
+        for (const [v,yTop] of [[-d/2,low+cp*t],[d/2,under(d/2)+cp*t]]) {
+          F.part(fs,fm,0,yTop-fh/2,v+Math.sign(v)*fd/2-sp*t,w+2*fd,fh,fd,0,0,0,cast);
+        }
+        for (const su of sides) {
+          F.part(fs,fm,su*(w/2+fd/2),ym+cp*(t-fh/2),-sp*(t-fh/2),fd,fh,slope,0,-pitch,0,cast);
+        }
+      }
+      return {low, high:under(d/2), rise:d*tp, under};
+    }
+    /*
+     * vault(o): raked ceiling with optional exposed structure over a span x length
+     * plan centred on (x, z). The ridge runs along `axis` ('z' or 'x'), or along local
+     * z of `yaw`. The lining's top face follows the line from the springing (height y,
+     * at +-span/2) to the ridge (y + rise, or `pitch` degrees, default 30), so pass the
+     * underside of the roof above; it is `thickness` (0.04) thick, `mat`
+     * ('ceilingWood'). trusses: {count | spacing (3), size [w, h] ([0.14, 0.22]), mat,
+     * type 'king' | 'collar' | 'rafter', tie (true for king), skip: [v, ...] (local
+     * positions along the ridge to keep free, e.g. a ceiling fan), clear (0.6)}.
+     * `purlins` per side (0); `ridgeBeam` (with trusses). Members are indexed boxes by
+     * default (`shape`), and nothing casts a shadow (`cast` false): interiors are in
+     * the roof's shadow. The lining's bounding box starts at y, so headroom under it
+     * is y (tie beams, if any, are lower). Under a hipped roof() (rise h, inset s,
+     * length D along its ridge) run the vault along the roof's ridge and keep it
+     * inside the hip ends, rise <= h (D - length) / 2s, closing its ends with gable()
+     * infill, and open the roof's soffit over it (roof option `open`). Returns {ridge, rise, trusses: [[x, z], ...]}.
+     *
+     * ends: 'hip' (Stage G1) gives a hipped raked ceiling that follows a hipped roof
+     * instead: four planes rising from the whole span x length perimeter (height y)
+     * to a central `opening` [across, along] (default a ridge line, [0, length -
+     * span]). With `rise` the opening's rim is level and each pair of planes takes its
+     * own pitch; otherwise all four share `pitch` (30). The planes overlap at the
+     * corners and the lower one is the ceiling seen from below, so the corners close
+     * as hips. `hips` (true) adds hip rafters; trusses (also `at: [v, ...]`) continue
+     * the side planes to an apex over the centre; purlins are cut at the hips.
+     */
+    function vault(o) {
+      const {x,z,span,length,y,thickness:t=0.04,mat='ceilingWood',trusses=null,purlins=0,memberMat='woodDark',
+        ridgeBeam=!!trusses,shape='box',liningShape='box',cast=false}=o;
+      const yaw=o.yaw ?? (o.axis==='x' ? 90 : 0);
+      if (o.ends && !['gable','hip'].includes(o.ends)) throw kitError(`vault: unknown ends '${o.ends}'`);
+      if (o.ends==='hip') return hipVault(o,yaw);
+      const rise=o.rise ?? (span/2)*Math.tan((o.pitch ?? 30)*rad);
+      if (!(span>0 && length>0 && rise>0) || !Number.isFinite(y)) throw kitError('vault: span, length, rise > 0 and finite y');
+      const F=frame(x,z,yaw), hs=span/2, p=Math.atan2(rise,hs), cp=Math.cos(p), sp=Math.sin(p), slope=Math.hypot(hs,rise);
+      // Lining below the line (su*hs, y) -> (0, y + rise): centre moved t/2 along -normal.
+      for (const su of sides) F.part(liningShape,mat,su*hs/2-su*sp*t/2,y+rise/2-cp*t/2,0,slope,t,length,0,0,-su*p/rad,cast);
+      const out={ridge:y+rise, rise, trusses:[]};
+      const W=(u,yy,v)=>{ const [px,pz]=F.at(u,v); return [px,yy,pz]; };
+      if (trusses) {
+        const {size:[tw,th]=[0.14,0.22],mat:tm=memberMat,type='king',tie=type==='king',skip=[],clear=0.6}=trusses;
+        if (!['king','collar','rafter'].includes(type)) throw kitError(`vault: unknown truss type '${type}'`);
+        const n=trusses.count ?? Math.max(1,Math.round(length/(trusses.spacing || 3))-1);
+        const drop=(t+th/2)/cp;   // member centre line, vertically below the lining's top line
+        for (let k=0;k<n;k++) {
+          const v=-length/2+(k+1)*length/(n+1);
+          if (skip.some(q=>Math.abs(q-v)<clear)) continue;
+          out.trusses.push(F.at(0,v));
+          const foot=y-drop, apex=y+rise-drop;
+          for (const su of sides) beam(tm,W(su*hs,foot,v),W(0,apex,v),tw,th,shape,cast);
+          if (tie) beam(tm,W(-hs,foot,v),W(hs,foot,v),tw,th,shape,cast);
+          if (type==='king') beam(tm,W(0,foot,v),W(0,apex,v),tw,th,shape,cast);
+          if (type==='collar') { const f=0.6, yc=foot+f*rise; beam(tm,W(-hs*(1-f),yc,v),W(hs*(1-f),yc,v),tw,th*0.8,shape,cast); }
+        }
+      }
+      for (let j=1;j<=purlins;j++) {
+        const f=j/(purlins+1);
+        for (const su of sides) F.part(shape,memberMat,su*hs*(1-f),y+f*rise-(t+0.08)/cp,0,0.12,0.16,length,0,0,-su*p/rad,cast);
+      }
+      if (ridgeBeam) F.part(shape,memberMat,0,y+rise-(t+0.12)/cp,0,0.16,0.24,length,0,0,0,cast);
+      return out;
+    }
+    function hipVault(o,yaw) {
+      const {x,z,span,length:L,y,thickness:t=0.04,mat='ceilingWood',trusses=null,purlins=0,memberMat='woodDark',
+        shape='box',liningShape='box',cast=false,hips=true}=o;
+      const hs=span/2, hl=L/2, [ou,ov]=o.opening || [0,Math.max(0,L-span)];
+      const ru=hs-ou/2, rv=hl-ov/2, tp=Math.tan((o.pitch ?? 30)*rad);
+      if (!(ru>0 && rv>0) || !Number.isFinite(y)) throw kitError('vault: the opening must be smaller than the plan, y finite');
+      const riseU=o.rise ?? ru*tp, riseV=o.rise ?? rv*tp;
+      if (!(riseU>0 && riseV>0)) throw kitError('vault: rise > 0');
+      if (Math.abs(riseU-riseV)>1e-3) throw kitError('vault: hipped planes must meet at the opening corners (give a level `rise`, or the default ridge)');
+      const pu=Math.atan2(riseU,ru), pv=Math.atan2(riseV,rv), F=frame(x,z,yaw);
+      const W=(u,yy,v)=>{ const [px,pz]=F.at(u,v); return [px,yy,pz]; };
+      const c=Math.cos(yaw*rad), s=Math.sin(yaw*rad), dir=([du,dy,dv])=>[du*c+dv*s,dy,-du*s+dv*c];
+      // Each plane is a trapezoid: a box over the opening's extent plus two right-
+      // triangular wedges whose hypotenuses meet the neighbouring plane's on the hip
+      // line (so nothing rises outside the roof). P: right-angle corner, A: leg along
+      // the springing, B: leg up the slope, n: the plane's upward normal (local u, y, v).
+      const tri=(P,A,B,n)=>{
+        const ex=dir(A), ey=dir(B), cx=[ex[1]*ey[2]-ex[2]*ey[1],ex[2]*ey[0]-ex[0]*ey[2],ex[0]*ey[1]-ex[1]*ey[0]];
+        const k=t/Math.hypot(...cx);
+        oriented('wedge',mat,W(P[0]+(A[0]+B[0]-n[0]*t)/2,P[1]+(A[1]+B[1]-n[1]*t)/2,P[2]+(A[2]+B[2]-n[2]*t)/2),
+          ex,ey,cx.map(q=>q*k),false);
+      };
+      const su_=Math.hypot(ru,riseU), sv_=Math.hypot(rv,riseV);
+      for (const su of sides) {
+        if (ov>0.01) F.part(liningShape,mat,su*(hs+ou/2)/2-su*Math.sin(pu)*t/2,y+riseU/2-Math.cos(pu)*t/2,0,su_,t,ov,0,0,-su*pu/rad,cast);
+        const B=[-su*Math.cos(pu)*su_,Math.sin(pu)*su_,0], n=[su*Math.sin(pu),Math.cos(pu),0];
+        for (const sv of sides) tri([su*hs,y,sv*ov/2],[0,0,sv*rv],B,n);
+      }
+      for (const sv of sides) {
+        if (ou>0.01) F.part(liningShape,mat,0,y+riseV/2-Math.cos(pv)*t/2,sv*(hl+ov/2)/2-sv*Math.sin(pv)*t/2,ou,t,sv_,0,sv*pv/rad,0,cast);
+        const B=[0,Math.sin(pv)*sv_,-sv*Math.cos(pv)*sv_], n=[0,Math.cos(pv),sv*Math.sin(pv)];
+        for (const su of sides) tri([su*ou/2,y,sv*hl],[su*ru,0,0],B,n);
+      }
+      const out={ridge:y+Math.max(riseU,riseV), rise:riseU, riseEnd:riseV, trusses:[]};
+      const mh=0.16, mw=0.12;
+      if (hips) {
+        // Hip line: from the springing corner to where both planes reach the lower rim.
+        const he=Math.min(riseU,riseV), du=he/Math.tan(pu), dv=he/Math.tan(pv), ph=Math.atan2(he,Math.hypot(du,dv));
+        const drop=(t+mh/2)/Math.cos(ph)+mw/2*Math.tan(Math.max(pu,pv));
+        for (const su of sides) for (const sv of sides) {
+          beam(memberMat,W(su*hs,y-drop,sv*hl),W(su*(hs-du),y+he-drop,sv*(hl-dv)),mw,mh,shape,cast);
+        }
+      }
+      if (trusses) {
+        const {size:[tw,th]=[0.14,0.22],mat:tm=memberMat,tie=true,skip=[],clear=0.6}=trusses;
+        const n=trusses.count ?? Math.max(1,Math.round(L/(trusses.spacing || 3))-1);
+        const at=trusses.at || Array.from({length:n},(_,k)=>-hl+(k+1)*L/(n+1));
+        const drop=(t+th/2)/Math.cos(pu), apex=y+hs*Math.tan(pu)-drop, foot=y-drop;
+        for (const v of at) {
+          if (skip.some(q=>Math.abs(q-v)<clear)) continue;
+          out.trusses.push(F.at(0,v));
+          for (const su of sides) beam(tm,W(su*hs,foot,v),W(0,apex,v),tw,th,shape,cast);
+          if (tie) beam(tm,W(-hs,foot,v),W(hs,foot,v),tw,th,shape,cast);
+          beam(tm,W(0,foot,v),W(0,apex,v),tw,th,shape,cast);
+        }
+        out.apex=apex;
+      }
+      for (let j=1;j<=purlins;j++) {
+        const f=j/(purlins+1);
+        // A purlin f up a plane stops at the hips, where the other plane becomes lower.
+        const lu=L-2*f*riseU/Math.tan(pv), lv=span-2*f*riseV/Math.tan(pu);
+        for (const s of sides) {
+          if (lu>0.3) F.part(shape,memberMat,s*(hs-f*ru),y+f*riseU-(t+0.08)/Math.cos(pu),0,mw,mh,lu,0,0,-s*pu/rad,cast);
+          if (lv>0.3) F.part(shape,memberMat,0,y+f*riseV-(t+0.08)/Math.cos(pv),s*(hl-f*rv),lv,mh,mw,0,s*pv/rad,0,cast);
+        }
+      }
+      if (o.ridgeBeam && ou<0.01 && ov>0.3) F.part(shape,memberMat,0,y+riseU-(t+0.12)/Math.cos(pu),0,0.16,0.24,ov,0,0,0,cast);
+      return out;
+    }
+    /*
+     * portico(o): entrance portico on a plan centred on (x, z), turned by `yaw`; its
+     * front faces local +z. `width` and `depth` are between column centres; `height`
+     * (3.2) is the clear height to the underside of the beams above floor `y` (0).
+     * roof 'gable' (ridge running front to back, gable end facing the approach; the
+     * roof plane sits on the side beams and its overhang falls below them), 'hip'
+     * (yaw a multiple of 90) or 'flat'. `pitch` (30), `thickness` (0.22), `roofMat`
+     * ('tealRoof'), `ridgeMat` ('roofRidge'), `overhang` (number, or {sides, front,
+     * back}; default 0.6 / 0.6 / 0 so the back meets the building). `columns` 'front'
+     * (the back beam rests on the building), 'all' or 'none' (Stage G6: the beams are
+     * carried by the building, e.g. cantilevered from an existing colonnade; no columns
+     * and no colliders); `column` 'post' (the resort's
+     * round timber post) or 'square'. `gableEnd` 'screen' | 'solid' | 'open',
+     * `endMat`. `ceiling`: raked lining under a gable, flat lining under hip and flat
+     * roofs, or false. `rafters` (true): tails under the side eaves of a gable. Columns
+     * get walking colliders. Returns {beamUnderside, plate, eave, ridge, columns}.
+     */
+    function portico(o) {
+      const {x,z,yaw=0,y=0,width,depth,height=3.2,roof:form='gable',pitch=30,thickness:t=0.22,roofMat='tealRoof',
+        ridgeMat='roofRidge',beamMat='woodDark',beam:bs=[0.3,0.42],column='post',columnMat='woodLight',columns='front',
+        gableEnd='screen',endMat='slats',ceiling=true,ceilingMat='ceilingWood',rafters=true}=o;
+      if (!(width>0 && depth>0)) throw kitError('portico: width and depth must be > 0');
+      if (!['gable','hip','flat'].includes(form)) throw kitError(`portico: unknown roof '${form}'`);
+      if (form==='hip' && Math.abs(yaw/90-Math.round(yaw/90))>1e-6) throw kitError('portico: a hipped roof needs yaw in steps of 90');
+      const ov={sides:0.6,front:0.6,back:0,...(typeof o.overhang==='number' ? {sides:o.overhang,front:o.overhang} : o.overhang)};
+      const F=frame(x,z,yaw), hw=width/2, hd=depth/2, [bw,bh]=bs, tp=Math.tan(pitch*rad);
+      const yb=y+height, yt=yb+bh, E=hw+bw/2, U=E+ov.sides;
+      const v0=-hd-bw/2-ov.back, v1=hd+bw/2+ov.front, Lr=v1-v0, vm=(v0+v1)/2;
+      const eave=form==='gable' ? yt-ov.sides*tp : yt;
+      if (height<2.4 || eave<y+2.4) throw kitError('portico: beams and eaves must clear 2.4 m');
+      const cols=[];
+      if (columns!=='none') for (const su of sides) for (const sv of (columns==='all' ? sides : [1])) cols.push(F.at(su*hw,sv*hd));
+      for (const [px,pz] of cols) {
+        if (column==='post') post(px,pz,y,height-0.7);
+        else {
+          solid('stoneDark',px,y+0.25,pz,0.5,0.5,0.5,'column',yaw);   // the wider plinth carries the collider
+          box(columnMat,px,y+0.5+(height-0.5)/2,pz,0.34,height-0.5,0.34,yaw);
+        }
+      }
+      for (const sv of sides) F.part('box',beamMat,0,yb+bh/2,sv*hd,width+bw,bh,bw);
+      for (const su of sides) F.part('box',beamMat,su*hw,yb+bh/2,0,bw,bh,depth+bw);
+      let ridge=yt+t;
+      if (form==='gable') {
+        // Roof plane through the side-beam tops (u = +-E, yt), rising to the ridge.
+        const cp=Math.cos(pitch*rad), sp=Math.sin(pitch*rad), yr=yt+E*tp, slope=U/cp;
+        for (const su of sides) F.part('box',roofMat,su*(U/2+sp*t/2),(yr+eave)/2+cp*t/2,vm,slope,t,Lr,0,0,-su*pitch);
+        ridge=yr+t/cp;
+        F.part('box',ridgeMat,0,ridge,vm,0.28,0.14,Lr+0.04);
+        const lt=0.03;
+        if (ceiling) {
+          const [cx,cz]=F.at(0,vm);
+          vault({x:cx,z:cz,yaw,span:2*U,length:Lr-0.02,y:eave,rise:U*tp,thickness:lt,mat:ceilingMat,liningShape:'trim'});
+        }
+        if (gableEnd==='solid') {
+          const [gx,gz]=F.at(0,hd);
+          gable(endMat,gx,yt,gz,2*E,E*tp-0.01,0.12,yaw,{index:false});
+        } else if (gableEnd==='screen') {
+          const n=Math.floor((2*E-0.1)/0.14);
+          for (let i=0;i<n;i++) {
+            const u=-E+0.05+(i+0.5)*(2*E-0.1)/n, top=yt+(E-Math.abs(u))*tp-0.03;
+            if (top-yt>0.05) F.part('trim',endMat,u,(yt+top)/2,hd,0.05,top-yt,0.08);
+          }
+        }
+        if (rafters) {
+          for (const su of sides) {
+            eaveRafters(beamMat,F.at(su*E,v0),F.at(su*E,v1),yt-(ceiling ? lt/cp : 0),
+              {from:F.at(0,vm),out:Math.max(0,ov.sides-0.04),back:0.25,pitch,end:0.3});
+          }
+        }
+      } else {
+        const [cx,cz]=F.at(0,vm), turned=Math.round(yaw/90)%2!==0;
+        const [ww,dd]=turned ? [Lr,2*U] : [2*U,Lr];
+        if (form==='hip') {
+          const rise=Math.min(U,Lr/2)*tp;
+          roof(roofMat,cx,yt,cz,ww,dd,rise,{caps:ridgeMat});
+          ridge=yt+rise;
+        } else F.part('box',roofMat,0,yt+t/2,vm,2*U,t,Lr);
+        if (ceiling) F.part('trim',ceilingMat,0,yt-0.02,vm,2*U-0.02,0.04,Lr-0.02,0,0,0,false);
+      }
+      return {beamUnderside:yb, plate:yt, eave, ridge, columns:cols};
+    }
+    const kit = {eaveRafters, eaveRaftersRect, screen, portico, shed, vault, wedge, gable};
     function grounds() {
       // Split the lawn to leave an actual opening down to the tiled pool floor.
       box('field',0,-1.65,0,700,0.15,700);
@@ -181,27 +816,192 @@
         for (let i=0;i<14;i++) box('hedge',57*s,1,58-i*10,1.4,2,10);
         for (let i=0;i<6;i++) box('hedge',(5+i*10)*s,1,-77,10,2,1.4);
       }
+      gateShell();
     }
+    /*
+     * Stage G8: the resort gate (stone piers x +-5.3, z 64, 1.4 m square, 5.2 m; timber
+     * caps; the 10.6 m name board at 3.95-6.05 m) dressed as an arrival portal. It stands
+     * beyond the guests' walking bound (z 62.5), and every part is trim lying within
+     * 0.45 m (the drone's radius) of the piers', caps', board's and wing walls' existing
+     * index boxes, so no camera, drone or walking entry changes and no lens reaches it.
+     *  - Piers: dark stone plinth with a bronze band, bronze-lined reveals, a dark stone
+     *    string course under the span, a natural-stone coping over the timber cap, and
+     *    a bronze-framed lantern on each road face (the glow is the downlight lens
+     *    finish; no light source).
+     *  - Span: the name board framed in dark timber with a bronze fillet round the name,
+     *    exposed timber joists across its top, and knee braces from the piers.
+     *  - Wing walls: the resort name again at eye level, on bronze-edged dark timber
+     *    plaques either side of the gate, on both faces.
+     */
+    function gateShell() {
+      const tr=(m,x,y,z,w,h,d,yaw=0,pitch=0,roll=0)=>mesh('trim',m,x,y,z,w,h,d,yaw,pitch,roll,null,false);
+      const gz=64;
+      for (const s of sides) {
+        const px=5.3*s, fx=px-s*0.7;                                        // road face of the pier
+        tr('stoneDark',px,0.45,gz,1.52,0.9,1.52);
+        tr('bronze',px,0.915,gz,1.48,0.03,1.48);
+        tr('stoneDark',px,3.78,gz,1.5,0.14,1.5);
+        tr('stone',px,5.42,gz,1.8,0.12,1.8);
+        for (const sz of sides) for (const k of [-0.36,0.36]) tr('bronze',px+k,2.34,gz+sz*0.706,0.03,2.72,0.012);
+        for (const k of [-0.36,0.36]) tr('bronze',fx-s*0.006,2.34,gz+k,0.012,2.72,0.03);
+        // Lantern on the road face.
+        const lx=fx-s*0.24;
+        tr('bronze',fx-s*0.09,2.5,gz,0.18,0.05,0.05);
+        tr('lamp',lx,2.5,gz,0.2,0.32,0.2);
+        for (const sz of sides) for (const k of [-1,1]) tr('bronze',lx+k*0.1,2.5,gz+sz*0.1,0.025,0.32,0.025);
+        tr('woodDark',lx,2.69,gz,0.28,0.06,0.28);
+        tr('bronze',lx,2.32,gz,0.24,0.04,0.24);
+        // Knee braces from the pier to the underside of the span.
+        for (const sz of sides) beam('woodDark',[fx,3.3,gz+sz*0.16],[fx-s*0.6,3.94,gz+sz*0.16],0.1,0.12,'trim',false);
+      }
+      // Span: frame rails, end stiles and the bronze fillet on both faces.
+      for (const sz of sides) {
+        const fz=gz+sz*0.245;
+        for (const y of [3.99,6.01]) tr('woodDark',0,y,fz,9.2,0.12,0.04);
+        for (const k of [-1,1]) tr('woodDark',k*4.54,5.0,fz,0.12,2.14,0.04);
+        for (const y of [4.12,5.88]) tr('bronze',0,y,fz+sz*0.004,8.6,0.014,0.008);
+        for (const k of [-1,1]) tr('bronze',k*4.3,5.0,fz+sz*0.004,0.014,1.774,0.008);
+      }
+      for (let i=0;i<13;i++) tr('woodDark',-4.8+i*0.8,6.11,gz,0.1,0.12,0.9);   // joists, 6.05 .. 6.17
+      tr('woodDark',0,6.2,gz,9.8,0.06,0.16);
+      // Name plaques on the wing walls (faces z 63.65 / 64.35), both sides of the gate.
+      for (const s of sides) for (const sz of sides) {
+        const x=9.6*s, fz=gz+sz*0.36;
+        tr('woodDark',x,0.55,fz,2.5,0.6,0.03);
+        for (const y of [0.27,0.83]) tr('bronze',x,y,fz+sz*0.018,2.5,0.02,0.008);
+        for (const k of [-1,1]) tr('bronze',x+k*1.24,0.55,fz+sz*0.018,0.02,0.58,0.008);
+        sign('signGate',x,0.55,fz+sz*0.02,2.2,0.55,sz>0 ? 0 : 180);
+      }
+    }
+    // Lounge group: three-seat sofas facing across a coffee table, armchairs at the
+    // ends. `garden` (the pergola) has one sofa and outdoor finishes.
     function lounge(x,y,z,garden=false) {
-      box('rug',x,y+0.012,z,5.6,0.024,4.3);
+      box(garden?'rug':'rugTeal',x,y+0.012,z,5.6,0.024,4.3);
       for (const s of sides) {
         if (!garden || s<0) {
           const sz = z+s*1.85;
-          solid('woodDark',x,y+0.16,sz,2.85,0.28,0.95,'sofa');
-          box('fabricIvory',x,y+0.405,sz,2.8,0.22,0.95);
-          box('fabricIvory',x,y+0.67,sz+s*0.41,2.8,0.65,0.22);
-          for (const end of sides) {
-            box('fabricIvory',x+end*1.33,y+0.57,sz,0.2,0.46,0.94);
-            box(end>0?'fabricGold':'fabricTeal',x+end*0.9,y+0.74,sz+s*0.19,0.47,0.46,0.22,0,s*9,end*12);
-          }
+          furn(['sofa',2.6],x,y,sz,s>0?0:180,garden?{mats:{base:'teak',upholstery:'fabricSand'}}:{});
+          block(x,sz,2.65,0.9,'sofa');
         }
-        model('chair',x+s*2.25,y+0.025,z,-90*s,1.23);
-        block(x+s*2.25,z,0.65,0.65,'chair');
+        furn('armchair',x+s*2.25,y,z,s*90,garden?{mats:{base:'teak',upholstery:'fabricSand',pillow:'fabricTeal'}}:{});
+        block(x+s*2.25,z,0.85,0.85,'chair');
       }
-      solid('wood',x,y+0.43,z,1.7,0.1,0.9,'table');
-      for (const s of sides) box('woodDark',x+0.68*s,y+0.2,z,0.1,0.4,0.8);
-      cyl('gold',x,y+0.62,z,0.09,0.3);
-      ball('flowerWhite',x,y+0.82,z,0.16,0.8);
+      furn(['coffeeTable',1.5,0.8,0.42],x,y,z,0,{mats:{top:garden?'teak':'marble',frame:garden?'teak':'walnut'}});
+      block(x,z,1.5,0.8,'table');
+      furn('tableDecor',x,y+0.42,z);
+    }
+    /*
+     * Stage G6: the Grand Reception as the resort's signature arrival pavilion (from
+     * reception()). The two-tier roof and the colonnade stay as they were.
+     *  - Entrance: a gabled timber portico (portico(), with no columns of its own)
+     *    springs from the lower roof over the arrival step. Its glulam side beams
+     *    cantilever 3.3 m past the colonnade on raking struts from two stone pylons,
+     *    which wrap the entrance columns (on their colliders) and, with a timber
+     *    header, bronze reveals and a bronze threshold inlay, frame the way in. Its
+     *    raked timber ceiling is closed at the main eave by a lined tympanum; a
+     *    battened gable with a king post faces the approach.
+     *  - Eaves: a glulam plate on the colonnade, exposed rafter tails under the deep
+     *    soffit on all four sides, and timber brackets from the columns and piers.
+     *  - Columns: square stone plinths with brass collars.
+     *  - Sides: stone piers on the old mullion lines, a deep timber head and a stone
+     *    sill set the glazing back in deep reveals lined in bronze; the rear bay is
+     *    timber battens outside and slats inside.
+     *  - Rear: stone piers, a stone-framed garden portal with timber battens beside it
+     *    and natural stone in the outer bays (the staff door framed in bronze).
+     *  - Inside: two glulam beams on the entrance axis run from the pylons to the
+     *    garden portal, and a timber frame under the ceiling marks out the lounge.
+     * No new walking colliders: below 2.6 m, new parts stay within ~0.12 m of the
+     * existing colliders (pylons and plinths on the column colliders, piers, sills and
+     * panels on the wall colliders).
+     */
+    function receptionShell() {
+      const tp=Math.tan(30*rad), bronze=(x,y,z,w,h,d)=>mesh('trim','bronze',x,y,z,w,h,d,0,0,0,null,false);
+      const tim=(x,y,z,w,h,d)=>mesh('trim','woodDark',x,y,z,w,h,d,0,0,0,null,false);
+      // Portico: side beams over the entrance columns (x +-3) from the colonnade to a
+      // front beam at z 33; the roof runs back into the lower roof up to the clerestory.
+      const P=portico({x:0,z:31.35,y:0.27,width:6.0,depth:3.3,height:4.41,roof:'gable',pitch:30,thickness:0.22,
+        roofMat:'tealRoof',beam:[0.3,0.5],columns:'none',gableEnd:'open',overhang:{sides:0.75,front:0.5,back:3.15}});
+      const E=3.15, U=3.9, zf=33.0, yA=P.plate+E*tp;          // yA: underside at the apex
+      // Battened gable on the front beam, with a king post; ridge beam and downlights.
+      for (let i=0;i<=40;i++) {
+        const u=-3.0+i*0.15, top=P.plate+(E-Math.abs(u))*tp-0.04;
+        if (Math.abs(u)>0.12 && top-P.plate>0.06) tim(u,(P.plate+top)/2,zf,0.05,top-P.plate,0.06);
+      }
+      box('woodDark',0,(P.plate+yA)/2,zf,0.2,yA-P.plate,0.22);
+      box('woodDark',0,yA-0.17,32.68,0.2,0.28,1.94);
+      for (const z of [32.1,33.25]) downlight(0,yA-0.31,z,0.09,3.2,z,0,0.3);
+      // Tympanum: the raked ceiling closes at the main roof's eave.
+      gable('ceilingWood',0,P.eave,31.73,2*U,U*tp,0.04,0,{index:false,cast:false});
+      // Entrance pylons on the entrance columns' colliders, a timber header, bronze
+      // reveals, raking struts to the portico beams and a bronze threshold.
+      for (const s of sides) {
+        const x=s*3.0;
+        box('stoneDark',x,0.52,29.625,0.94,0.5,0.79);
+        box('stone',x,2.66,29.625,0.9,3.78,0.75);
+        bronze(x-s*0.451,2.4,29.625,0.012,3.7,0.5);
+        for (const dx of [-0.24,0.24]) bronze(x+dx,2.55,30.004,0.035,3.4,0.012);
+        bronze(x,0.79,30.024,0.94,0.03,0.012);
+        beam('woodDark',[x,3.0,30.02],[x,P.beamUnderside,32.45],0.22,0.26);
+        for (const [z,y] of [[30.06,3.03],[32.4,P.beamUnderside-0.03]]) bronze(x,y,z,0.26,0.06,0.16);
+      }
+      box('woodDark',0,4.225,29.625,5.1,0.65,0.7);
+      bronze(0,3.897,29.625,5.1,0.012,0.5);
+      for (const z of [29.27,30.05]) bronze(0,0.2735,z,5.1,0.007,0.05);
+      for (const x of [-1.4,1.4]) downlight(x,4.55,30.9,0.19,2.6,30.9);   // over the step
+      // Colonnade: glulam plate, plinths and collars, brackets to the eave.
+      box('woodDark',0,4.4,29.7,30.2,0.3,0.34);
+      for (const s of sides) for (const x of [s*8.8,s*14.6]) {
+        box('stone',x,0.66,29.7,0.96,0.78,0.96);
+        box('stoneDark',x,1.08,29.7,1.0,0.06,1.0);
+        cyl('gold',x,1.15,29.7,0.345,0.08);
+        beam('woodDark',[x,3.55,29.9],[x,4.5,31.2],0.16,0.2);
+      }
+      // Rafter tails under the deep soffit (clear of the portico and the logo board).
+      const tail={from:[0,23],back:0,size:[0.09,0.16],spacing:0.6};
+      for (const [a,b] of [[[-14.8,29.7],[-4.0,29.7]],[[4.0,29.7],[14.8,29.7]]]) eaveRafters('woodDark',a,b,4.545,{...tail,out:1.7,end:0.3});
+      eaveRafters('woodDark',[-14.8,16.2],[14.8,16.2],4.545,{...tail,out:1.65,end:0.45});
+      for (const s of sides) eaveRafters('woodDark',[s*14.8,16.2],[s*14.8,29.7],4.545,{...tail,out:1.6,end:0.45});
+      // Sides: stone piers (0.12 m proud of the wall collider either side), deep head
+      // and sill, bronze reveals; the rear bay in stone outside, slats inside.
+      for (const s of sides) {
+        const x=s*14.8;
+        for (const z of [16.4,19.0,21.6,24.2,26.8]) {
+          box('stone',x,2.185,z,0.56,3.83,0.45);
+          for (const [dx,dz] of [[0.24,0.225],[0.24,-0.225],[-0.24,0.225],[-0.24,-0.225]]) bronze(x+dx,2.69,z+dz*1.003,0.04,2.81,0.012);
+        }
+        box('woodDark',x,4.325,23.0,0.56,0.45,13.6);
+        box('stone',x,1.25,23.0,0.56,0.07,13.6);
+        for (const dx of [0.25,-0.25]) { bronze(x+dx,4.094,23.0,0.04,0.012,13.6); bronze(x+dx,1.289,23.0,0.04,0.008,13.6); }
+        box('woodDark',x+s*0.11,2.6925,17.7,0.04,2.815,2.15);
+        screen('wood',[x+s*0.17,16.625],[x+s*0.17,18.775],1.285,4.1,{type:'battens',spacing:0.12,size:[0.05,0.07],index:'members'});
+        box('slats',x-s*0.13,2.6925,17.7,0.1,2.815,2.15);
+        for (const z of [19.0,24.2,26.8]) beam('woodDark',[x+s*0.2,3.55,z],[x+s*1.5,4.5,z],0.16,0.2);
+      }
+      // Rear (garden) elevation, 0.12 m proud of the wall's collider: stone piers and
+      // corner piers, a stone-framed garden portal with timber battens beside it and
+      // stone in the outer bays (the staff door's opening and frame kept clear).
+      const zr=16.0775, dr=0.245;
+      box('woodDark',0,4.325,zr,29.6,0.45,dr);
+      for (const s of sides) {
+        box('stone',s*14.64,2.185,zr,0.88,3.83,dr);
+        box('stone',s*8.8,2.185,zr,0.6,3.83,dr);
+        box('stone',s*3.0,2.4475,zr,0.8,4.355,dr);
+        bronze(s*2.6,1.77,16.2,0.012,3.0,0.25);
+        for (const xb of [s*3.4,s*8.5,s*9.1]) bronze(xb,2.185,15.95,0.03,3.83,0.012);
+        box('stone',s*5.95,0.635,16.03,5.1,0.73,0.09);
+        screen('wood',[s*3.4,15.99],[s*8.5,15.99],1.0,4.1,{type:'battens',spacing:0.12,size:[0.05,0.07],index:'members'});
+      }
+      box('stone',0,3.6875,16.015,6.8,0.825,0.12);
+      bronze(0,3.269,16.2,5.2,0.012,0.25);
+      for (const [x0,x1,y0] of [[-14.2,-12.5,0.27],[-10.8,-9.1,0.27],[-12.5,-10.8,2.78],[9.1,14.2,0.27]]) {
+        box('stone',(x0+x1)/2,(y0+4.1)/2,16.015,x1-x0,4.1-y0,0.12);
+      }
+      for (const x of [-12.5,-10.8]) bronze(x,1.525,15.95,0.03,2.51,0.012);
+      bronze(-11.65,2.78,15.95,1.73,0.03,0.012);
+      // Inside: beams on the entrance axis and a timber frame over the lounge.
+      for (const s of sides) box('woodDark',s*3.0,4.42,22.79,0.26,0.26,12.92);
+      for (const z of [22.0,28.0]) box('woodDark',8.2,4.45,z,6.4,0.2,0.18);
+      for (const x of [5.0,11.4]) box('woodDark',x,4.45,25.0,0.18,0.2,6.0);
     }
     function reception() {
       box('stone',0,0.11,23,30.9,0.22,14.9);
@@ -210,7 +1010,7 @@
       for (const [x,w] of [[-13.55,2.5],[-6.8,8.4],[8.7,12.2]]) solid('plaster',x,2.445,16.2,w,4.35,0.25,'wall');
       box('plaster',-11.65,3.57,16.2,1.3,2.1,0.25);
       for (const s of sides) {
-        box('woodDark',-11.65+s*0.715,1.4,16.2,0.13,2.3,0.34);
+        box('woodDark',-11.65+s*0.715,1.4,16.2,0.134,2.3,0.34);   // 2 mm proud of the wall ends
       }
       box('woodDark',-11.65,2.62,16.2,1.56,0.16,0.34);
       box('woodDark',0,3.95,16.2,5.2,1.35,0.25);
@@ -224,13 +1024,16 @@
       for (const s of sides) {
         solid('stone',s*14.8,0.74,23,0.32,0.95,13.6,'wall');
         box('glass',s*14.8,2.9,23,0.1,3.36,13.6);
-        for(let i=0;i<6;i++) box('woodDark',s*14.8,2.47,16.4+i*2.6,0.36,4.4,0.24);
+        // G6: the other mullion lines carry stone piers (receptionShell()).
+        box('woodDark',s*14.8,2.47,29.4,0.36,4.4,0.24);
+        // G6: the entrance columns become stone pylons and the others stand on square
+        // stone plinths (receptionShell()); the colliders are unchanged.
         for (const offset of [3,8.8,14.6]) {
           const x=s*offset;
-          cyl('stoneDark',x,0.5,29.7,0.47,0.48);
-          cyl('woodLight',x,2.61,29.7,0.32,3.8);
-          cyl('gold',x,0.82,29.7,0.34,0.14);
-          box('woodDark',x,4.43,29.7,0.92,0.3,0.92);
+          if (offset>3) {
+            cyl('woodLight',x,2.61,29.7,0.32,3.8);
+            box('woodDark',x,4.43,29.7,0.92,0.3,0.92);
+          }
           block(x,29.7,0.8,0.8,'column');
         }
         planter(s*4.1,30.95);
@@ -240,21 +1043,35 @@
         attrs.push(group(`${point(xf,4.1,25)} rotating-object="speed: 112"`,repeat(4,i=>group(`rotation="0 ${i*90} 0"`,
           part('woodDark','box; width: 1.26; height: 0.045; depth: 0.23',0.64,0,0)))));
       }
-      // Deep eaves, stepped fascia and two overlapping hipped roofs.
+      // Deep eaves and stepped fascia under a two-tier tiled roof: a 23-degree lower
+      // roof (same 4.87-7.39 m extent as before) and an upper hipped tier lifted on a
+      // louvred clerestory band that rises out of the lower slopes.
       box('ceilingWood',0,4.63,23,33,0.16,17);
       box('woodDark',0,4.77,23,33.2,0.22,17.2);
-      mesh('hip','tealRoof',0,6.13,23,33.4,2.52,17.4);
       box('gold',0,4.85,23,33.34,0.07,17.34);
-      mesh('hip','tealRoof',0,7.35,23,16,1.32,8);
+      roof('tealRoof',0,4.87,23,33.4,17.4,2.52,{inset:6,eave:.1,caps:'roofRidge',topCaps:false});
+      for (const s of sides) {
+        box('slats',0,7.27,23+s*3.45,22.9,0.7,0.08);
+        box('slats',s*11.45,7.27,23,0.08,0.7,6.9);
+      }
+      roof('tealRoof',0,6.9,23,23.4,7.4,2.1,{skirt:.7,eave:.08,caps:'roofRidge'});
       box('signBoard',0,4.28,30.1,7.6,1.45,0.18);
+      signFrame(0,4.28,30.1,7.6,1.45,0.18);
       sign('signLogo',0,4.28,30.21,6.6,1.42);
       for(let i=0;i<27;i++) box('wood',-10.38+i*0.275,2.35,16.4,0.2,4.12,0.17);
       box('signBoard',-6.8,3,16.54,6.3,1.4,0.08);
+      signFrame(-6.8,3,16.54,6.3,1.4,0.08);
       sign('signReception',-6.8,3,16.6,6,1.17);
       for(const x of [6,9,12]) sign('artHaven',x,2.5,16.35,2,2.5);
-      solid('woodDark',-4.5,0.8,21.6,9,1.06,0.8,'desk');
-      for(let i=0;i<36;i++) box('woodLight',-8.9+i*0.25,0.81,22,0.09,0.91,0.05);
-      box('stone',-4.5,1.365,21.6,9.3,0.1,1);
+      // Concierge desk: fluted oak front, brass band and kick plate, marble top
+      // (1.415 m, the service bell's base), with staff chairs behind and an orchid.
+      furn(['counter',9,0.8,1.145],-4.5,0.27,21.6,180);
+      block(-4.5,21.6,9,0.8,'desk');
+      for (const x of [-5.8,-2.6]) {
+        furn('confChair',x,0.27,20.75,180,{mats:{shell:'leather'}});
+        block(x,20.75,0.5,0.5,'chair');
+      }
+      furn('orchid',-8.3,1.415,21.55);
       for (const x of [-7.5,-4.5,-1.5]) {
         cyl('metalDark',x,3.98,21.6,0.015,1.2);
         cyl('lamp',x,3.25,21.6,0.29,0.33);
@@ -269,6 +1086,8 @@
       infoBoard('reception',11.3,0.27,28.55,-28);
       light(-4.5,3.4,23,30);
       light(8.2,3.4,25,24);
+      for (const x of [-11.7,-5.9,5.9,11.7]) downlight(x,4.55,28.5,0.27);
+      receptionShell();
     }
     function fountain(x,z,base,spa=false) {
       const r = spa?1.9:2.4;
@@ -296,20 +1115,27 @@
       fountain(0,43,0.09);
       fountain(0,-14,0.08);
       box('deckWood',0,0.12,-33,9,0.24,7);
+      // Deck fascia boards and a stone entry step.
+      for (const s of sides) {
+        box('woodDark',0,0.12,-33+s*3.53,9.12,0.24,0.06);
+        box('woodDark',s*4.53,0.12,-33,0.06,0.24,7.0);
+      }
+      box('stone',0,0.06,-29.2,3.0,0.12,0.55);
       for (const s of sides) {
         for (const z of [-36.2,-29.8]) solid('wood',s*3.9,1.82,z,0.25,3.16,0.25,'post');
         box('woodDark',0,3.45,-33+3.2*s,9,0.26,0.26);
         cyl('metalDark',s*2.3,3.3,-33,0.025,0.65);
         box('lantern',s*2.3,2.8,-33,0.3,0.46,0.3);
         planter(s*3,-29.95,0.24);
+        // Garden benches facing the path: cast frames, teak slats.
         for (const z of [9,-3,-23]) {
-          solid('woodLight',s*2.85,0.48,z,0.57,0.1,1.85,'bench');
-          box('wood',s*3.12,0.78,z,0.09,0.46,1.85);
-          for(const end of sides) box('metalDark',s*2.85,0.23,z+end*0.76,0.46,0.46,0.09);
+          furn(['parkBench',1.85],s*2.92,0.02,z,s*90);
+          block(s*2.92,z,0.6,1.85,'bench');
         }
       }
       for(let i=-9;i<=9;i++) box('woodLight',i*0.47,3.64,-33,0.15,0.12,7.85);
       box('signBoard',0,3.34,-29.6,4,0.8,0.1);
+      signFrame(0,3.34,-29.6,4,0.8,0.1);
       sign('signPergola',0,3.34,-29.53,3.8,0.74);
       lounge(0,0.24,-32.6,true);
       light(0,2.6,-33,19);
@@ -335,28 +1161,173 @@
       for (const [x,z] of [[15.5,-3],[20.9,-3],[26.3,-3],[39.6,4.85],[12.4,7.1]]) {
         model('umbrella',x,0.18,z);
         block(x,z,0.4,0.4,'umbrella');
-        cyl('woodLight',x,0.71,z+0.72,0.27,0.07);
-        cyl('metalDark',x,0.44,z+0.72,0.05,0.52);
+        furn(['cafeTable',0.28,0.55],x,0.18,z+0.72,0,{mats:{top:'teak',base:'teak'}});
+        block(x,z+0.72,0.56,0.56,'table');
       }
-      solid('woodDark',37,0.73,-1.85,5.4,1.1,0.54,'bar');
-      box('stone',37,1.31,-1.85,5.7,0.09,0.74);
-      solid('wood',37,1.35,-4,5.2,2.34,0.28,'shelf');
+      // Rolled towels in rattan baskets at the ends of the lounger rows.
+      for (const [x,z] of [[12.3,-3.7],[40.3,8.6]]) {
+        furn('towelBasket',x,0.18,z);
+        block(x,z,0.5,0.5,'basket');
+      }
+      // Pool bar: teak counter with a cane-fluted front and a stone top (1.355 m).
+      furn(['counter',5.4,0.54,1.175],37,0.18,-1.85,180,{mats:{body:'teak',flutes:'rattan'}});
+      block(37,-1.85,5.4,0.54,'bar');
+      // Back wall (Stage G7): the same collider; stone plinth, timber battens, louvres.
+      block(37,-4,5.2,0.28,'shelf');
+      poolBackWall();
       for (const y of [1.4,1.9]) {
         box('woodLight',37,y,-3.75,4.9,0.06,0.42);
         for(let i=0;i<12;i++) cyl(i%3?'bottleGreen':'bottleAmber',34.9+0.38*i,y+0.19,-3.66,0.067,0.32);
       }
-      for (const x of [34.55,39.45]) for(const z of [-4,-1.3]) cyl('wood',x,1.48,z,0.11,2.6);
       for (const x of [35.55,37,38.45]) {
-        cyl('metalDark',x,0.56,-1.04,0.056,0.76);
-        cyl('woodLight',x,0.97,-1.04,0.24,0.1);
+        furn(['barStool',1,0.74],x,0.18,-0.98,0,{mats:{frame:'teak',seat:'fabricSand'}});
+        block(x,-0.98,0.45,0.45,'stool');
       }
-      mesh('hip','thatch',37,3.38,-2.45,7.4,1.24,5.15);
+      poolPavilion();
       box('signBoard',37,2.56,-1.16,4.86,0.88,0.11);
+      signFrame(37,2.56,-1.16,4.86,0.88,0.11);
       sign('signPool',37,2.56,-1.09,4.3,0.84);
       fountain(37.6,12.3,0.18,true);
       infoBoard('pool',19,0.06,16.3,16);
       light(26,1,5,52,'#62efff');
       light(37,2.3,-1,18);
+      poolsideEdges();
+    }
+    /*
+     * Stage G7: the pool bar becomes a crowned thatched pavilion (x 37) over the unchanged
+     * counter, shelving, stools, sign and walking colliders (bar 37, -1.85; back wall 37, -4).
+     *  - Structure: four square dark-timber posts on x 34.55 / 39.45, at z -4 (inside the
+     *    back wall's collider) and z -1.85 (rising through the counter, inside its
+     *    collider; the old front posts stood in the walkway at z -1.3, outside any
+     *    collider). Plate 2.87-3.05 m with knee braces; outriggers and dragon beams on
+     *    raking struts with bronze shoes carry an eave beam under every edge.
+     *  - Lower tier: 42-degree thatched hip 7.6 x 5.4 (z -5.3..0.1, eave soffit 3.05 m,
+     *    1.1-1.85 m overhangs), truncated at 4.91 m. Boarded soffit with exposed rafter
+     *    tails; opened over the bar, where a hipped raked ceiling (hip rafters, a purlin)
+     *    rises to a timber coffer at 4.15 m with two downlights.
+     *  - Raised crown: 52-degree thatched hip 4.6 x 2.4 lifted 0.35 m on a slatted lantern
+     *    band with its own rafter tails; ridge 7.04 m; finials with brass caps, given
+     *    hidden index proxies from 6.95 m (the index skips anything starting above 7 m).
+     *  - The palm at (41, -6) keeps 0.7 m to the roof's corner.
+     * No walking collider is added, removed or moved.
+     */
+    function poolBackWall() {
+      const cx=37, z=-4;
+      box('stoneDark',cx,0.49,z,5.2,0.62,0.28);                            // 0.18 .. 0.80
+      box('stone',cx,0.83,z,5.2,0.06,0.28);
+      box('wood',cx,1.69,z,5.2,1.66,0.2);                                  // 0.86 .. 2.52
+      // Framed battens on the outside face (z -4.14 .. -4.10), within the collider.
+      screen('woodDark',[cx-2.3,z-0.12],[cx+2.3,z-0.12],0.9,2.48,
+        {frame:{mat:'woodDark',size:[0.08,0.04]},panels:3,spacing:0.11,size:[0.045,0.04],index:false,cast:false});
+      // Louvred band between the shelving and the plate.
+      screen('woodDark',[cx-2.34,z],[cx+2.34,z],2.52,2.87,{type:'louvres',size:[0.14,0.025],spacing:0.09,tilt:35,index:false,cast:false});
+    }
+    function poolPavilion() {
+      const cx=37, pz0=-4, pz1=-1.85, px=2.45, zc=(pz0+pz1)/2, rz=-2.6;
+      const t42=Math.tan(42*rad), t52=Math.tan(52*rad);
+      const y1=3.05, e=0.24, inset=1.8, W=7.6, D=5.4;
+      const top1=y1+e+inset*t42;                                          // 4.91
+      const hx=W/2-inset, hz=D/2-inset;                                    // top opening 4.0 x 1.8
+      const xo=px+0.1, zf=pz1+0.1, zb=pz0-0.1;                             // plate faces x +-2.55, z -1.75 / -4.1
+      const tr=(m,x,y,z,w,h,d)=>mesh('trim',m,x,y,z,w,h,d,0,0,0,null,false);
+      const tb=(a,b,w=0.14,h=0.2)=>beam('woodDark',a,b,w,h,'trim',false);
+      roof('thatch',cx,y1,rz,W,D,top1-y1,{inset,eave:e,caps:'thatchRidge',capSize:[.46,.28],topCaps:false,
+        open:[-xo,xo,zb-rz,zf-rz]});
+      // Crown on the lantern band.
+      const y2=top1+0.35, cw=hx+0.3, cd=hz+0.3, ridge=y2+e+cd*t52;          // 4.6 x 2.4, ridge 7.04
+      roof('thatch',cx,y2,rz,2*cw,2*cd,ridge-y2,{eave:e,caps:'thatchRidge',capSize:[.42,.26]});
+      const bx=hx-0.03, bz=hz-0.03;
+      for (const s of sides) box('slats',cx,(top1+y2)/2,rz+s*bz,2*bx+0.06,y2-top1,0.06);
+      for (const s of sides) box('slats',cx+s*bx,(top1+y2)/2,rz,0.06,y2-top1,2*bz);
+      for (const y of [top1+0.03,y2-0.03]) {
+        for (const s of sides) tr('woodDark',cx,y,rz+s*(bz+0.04),2*bx+0.2,0.06,0.08);
+        for (const s of sides) tr('woodDark',cx+s*(bx+0.04),y,rz,0.08,0.06,2*bz);
+      }
+      eaveRaftersRect('woodDark',cx,rz,2*bx,2*bz,y2-0.005,{out:0.26,back:0.04,size:[0.06,0.1],spacing:0.42,corner:0.25,hips:true});
+      const fx=cw-cd;                                                       // ridge half-length 1.1
+      for (const s of sides) {
+        cyl('woodDark',cx+s*fx,ridge+0.32,rz,0.1,0.46);
+        cyl('gold',cx+s*fx,ridge+0.58,rz,0.14,0.07);
+        indexBox('woodDark',cx+s*fx,(6.95+ridge+0.62)/2,rz,0.16,ridge+0.62-6.95,0.16);
+      }
+      indexBox('thatch',cx,(6.95+ridge+0.17)/2,rz,2*fx+0.42,ridge+0.17-6.95,0.42);
+      // Raked hipped ceiling over the bar, closed by a timber coffer.
+      const rise=1.1, rim=y1+rise;
+      vault({x:cx,z:zc,axis:'x',span:zf-zb,length:2*xo,y:y1,ends:'hip',opening:[0.6,3.4],rise,purlins:1,shape:'trim',liningShape:'trim'});
+      tr('ceilingWood',cx,rim-0.02,zc,3.5,0.04,0.7);
+      for (const s of sides) tr('woodDark',cx,rim-0.07,zc+s*0.32,3.5,0.1,0.08);
+      for (const s of sides) tr('woodDark',cx+s*1.71,rim-0.07,zc,0.08,0.1,0.56);
+      for (const s of sides) downlight(cx+s*0.8,rim-0.04,zc,0.18,1.6,zc,0,0.5);
+      // Posts, plate and knee braces.
+      for (const z of [pz0,pz1]) box('woodDark',cx,2.96,z,2*xo+0.1,0.18,0.2);
+      for (const s of sides) box('woodDark',cx+s*px,2.96,zc,0.2,0.18,pz1-pz0-0.2);
+      // Eave beam lines just inside the roof's edges.
+      const ex0=cx-W/2+0.15, ex1=cx+W/2-0.15, ez0=rz-D/2+0.15, ez1=rz+D/2-0.15;   // x 33.35 / 40.65, z -5.15 / -0.05
+      for (const sx of sides) for (const z of [pz0,pz1]) {
+        const x=cx+sx*px, sz=z===pz0 ? -1 : 1, xe=sx>0 ? ex1 : ex0, ze=sz>0 ? ez1 : ez0;
+        box('woodDark',x,(0.18+2.87)/2,z,0.22,2.69,0.22);
+        tr('bronze',x,2.34,z,0.25,0.06,0.25);
+        beam('woodDark',[x-sx*0.11,2.42,z],[x-sx*0.62,2.88,z],0.08,0.1,'trim',false);
+        tb([x,2.95,z+sz*0.11],[x,2.95,ze]);                                  // outriggers
+        tb([x+sx*0.11,2.95,z],[xe,2.95,z]);
+        tb([x+sx*0.11,2.95,z+sz*0.11],[xe,2.95,ze]);                         // dragon beam
+        beam('woodDark',[x,2.2,z+sz*0.11],[x,2.86,z+sz*0.95],0.1,0.12,'trim',false);   // raking struts
+        beam('woodDark',[x+sx*0.11,2.2,z],[x+sx*0.8,2.86,z],0.1,0.12,'trim',false);
+        tr('bronze',x,2.2,z+sz*0.125,0.14,0.12,0.03);
+        tr('bronze',x+sx*0.125,2.2,z,0.03,0.12,0.14);
+      }
+      for (const z of [ez0,ez1]) tr('woodDark',cx,2.94,z,ex1-ex0+0.14,0.22,0.14);
+      for (const x of [ex0,ex1]) tr('woodDark',x,2.94,(ez0+ez1)/2,0.14,0.22,ez1-ez0-0.14);
+      // Rafter tails from the plate to the eave beams, under a boarded soffit.
+      eaveRafters('woodDark',[cx-xo,zf],[cx+xo,zf],3.03,{from:[cx,zc],out:ez1-zf,back:0.1,end:0.35,spacing:0.5});
+      eaveRafters('woodDark',[cx-xo,zb],[cx+xo,zb],3.03,{from:[cx,zc],out:zb-ez0,back:0.1,end:0.35,spacing:0.5});
+      for (const s of sides) eaveRafters('woodDark',[cx+s*xo,zb],[cx+s*xo,zf],3.03,{from:[cx,zc],out:(cx-xo)-ex0,back:0.1,end:0.3,spacing:0.5});
+      const X0=cx-W/2+0.02, X1=cx+W/2-0.02, Z0=rz-D/2+0.02, Z1=rz+D/2-0.02;
+      const sb=(x0,x1,z0,z1)=>tr('ceilingWood',(x0+x1)/2,3.04,(z0+z1)/2,x1-x0,0.02,z1-z0);
+      sb(X0,X1,zf,Z1); sb(X0,X1,Z0,zb); sb(X0,cx-xo,zb,zf); sb(cx+xo,X1,zb,zf);
+      // Downlights in the front soffit, their spill on the walkway (not the water).
+      for (const s of sides) downlight(cx+s*1.7,3.03,-0.7,0.18,1.2,-1.0,0,0.6);
+    }
+    /*
+     * Stage G7 poolside: a natural-stone band on the deck's outer edge over a dark stone
+     * fascia; raised stone kerbs around the three deck-side planting beds (same rows
+     * as landscape()); square stone planters in three corners of the spa's own collider
+     * square (the fourth is the pool's corner). Bands, fascias and kerbs are under 0.4 m
+     * and narrower than 0.4 m, so the index adds no floor or obstacle for them; the
+     * planters are camera obstacles inside the spa's collider. No collider is added and
+     * deck levels are unchanged.
+     */
+    function poolsideEdges() {
+      for (const sz of sides) {
+        const z=sz<0 ? -4.5 : 14.5;
+        box('stone',26,0.19,z-sz*0.15,30,0.03,0.3);
+        box('stoneDark',26,0.1,z+sz*0.025,30.1,0.2,0.05);
+      }
+      for (const sx of sides) {
+        const x=26+sx*15;
+        box('stone',x-sx*0.15,0.19,5,0.3,0.03,18.4);
+        box('stoneDark',x+sx*0.025,0.1,5,0.05,0.2,19);
+      }
+      // [first plant x, z, count, kerb start z]: the west bed overlaps the deck edge.
+      for (const [x,z,count,cut] of [[11,-5.8,45,0],[30,15.4,8,0],[12,15.1,6,14.55]]) {
+        const cx=x+(count-1)*0.36, len=(count-1)*0.72+1.1, z0=cut || z-0.79, z1=z+0.79;
+        for (const v of [-0.72,0.72]) if (z+v-0.07>=z0-1e-6) box('stone',cx,0.11,z+v,len+0.28,0.22,0.14);
+        for (const s of sides) box('stone',cx+s*(len/2+0.07),0.11,(z0+z1)/2,0.14,0.22,z1-z0);
+      }
+      let st=4127;
+      const rnd=()=>((st=(st*16807)%2147483647)-1)/2147483646;
+      for (const [x,z] of [[35.97,13.93],[39.23,10.67],[39.23,13.93]]) {
+        box('stone',x,0.38,z,0.38,0.4,0.38);                                // 0.18 .. 0.58
+        box('stoneDark',x,0.6,z,0.42,0.04,0.42);
+        const r=0.3, sy=0.82, cy=0.62+r*sy*0.6;
+        mesh('shrubA','shrubDark',x,cy,z,r,r*sy,r,rnd()*360);
+        for (let j=0;j<6;j++) {
+          const a=rnd()*Math.PI*2, el=0.4+rnd()*0.7, ce=Math.cos(el), se=Math.sin(el), size=0.05+rnd()*0.02;
+          place('bloom',j%2 ? 'flowerWhite' : 'flowerPink',new T.Matrix4().compose(
+            new T.Vector3(x+Math.sin(a)*ce*r*0.92,cy+se*r*sy*0.92,z+Math.cos(a)*ce*r*0.92),
+            new T.Quaternion().setFromEuler(new T.Euler((Math.PI/2-el)*0.9,a,0,'YXZ')),new T.Vector3(size,size,size)));
+        }
+      }
     }
     function landscape() {
       const palms = [[17,-7],[25,-7.8],[32,-7],[41,-6],[45,0],[46,9],[43,17],[33,19],[23,20],[8,0]];
@@ -365,8 +1336,13 @@
           [6,-5],[9,-15],[6.4,-23],[9,-31],[14,-37],[3.5,-41],[25,48],[35,34]]) palms.push([s*x,z]);
         for(const [x,z] of [[4.6,57],[4.6,61],[19,20],[19,28],[19,38],[2.1,10],[2.1,3],[2.1,-6],[4,-20],[2,-26],[7,-14],[6,32]]) {
           cyl('metalDark',s*x,0.4,z,0.087,0.8);
-          cyl('lamp',s*x,0.84,z,0.1,0.17);
-          cyl('gold',s*x,0.96,z,0.12,0.07);
+          // Stage G8 bollard: dark stone foot, timber sleeve over the metal column,
+          // bronze collar, a square lantern head and cap (thin parts the index skips).
+          box('stoneDark',s*x,0.05,z,0.2,0.1,0.2);
+          mesh('trim','woodDark',s*x,0.41,z,0.2,0.62,0.2,0,0,0,null,false);
+          mesh('trim','bronze',s*x,0.735,z,0.21,0.03,0.21,0,0,0,null,false);
+          box('lamp',s*x,0.83,z,0.18,0.16,0.18);
+          box('gold',s*x,0.935,z,0.22,0.05,0.22);
         }
       }
       palms.forEach(([x,z],i)=> {
@@ -385,12 +1361,236 @@
       }
       for(const [x,z,count] of [[-13,32,9],[6.5,32,9],[-7,-8.5,6],[4,-8.5,6],[-8,-19,7],[4,-19,7],
         [-7,-26,6],[3,-26,6],[11,-5.8,45],[12,15.1,6],[30,15.4,8],[-11,12,11],[4,12,7]]) {
-        for(let i=0;i<count;i++) {
-          const px=x+i*0.72, pz=z+0.24*Math.cos(i*3);
-          ball(i%2?'leaf':'leafDark',px,0.38,pz,0.65,0.9);
-          for(let j=0;j<5;j++) ball(['flowerPink','flowerWhite','flowerGold'][i%3],px+Math.sin(j*7)*0.4,0.83+0.05*Math.cos(j*3),pz+Math.sin(j*2)*0.33,0.1,0.76);
+        // Same rows as before (first plant at x, 0.72 m apart), now planted borders.
+        border(x+(count-1)*0.36,z,count);
+      }
+    }
+    /*
+     * Stage G3: The Canopy's pavilion roof, verandas, facades and kitchen wing, on the
+     * unchanged 20.4 x 14.4 m hall (walls x cx +-10.2, z cz +-7.2) centred on (cx, cz).
+     *  - Lower tier: thatched hip 22.4 x 16.4 (1.0 m eaves), soffit 5.0 m over a high
+     *    louvred band on the walls, 36 degrees, its soffit opened over the hall.
+     *  - Raised crown: a 42-degree thatched gable (ridge along x) on a slatted lantern
+     *    band (8.7 - 9.55 m inside) with louvred gable ends; thatch ridge 12.51 m,
+     *    capping 12.70 m, finials 12.83 m: under the drone's 13 m collision ceiling
+     *    (drone.js SAFE), and indexed by hidden proxies from 6.95 m (player.js skips
+     *    anything starting above 7 m).
+     *  - Inside: a hipped raked ceiling (5.0 m at the walls, rim 8.7 m) with four king-
+     *    post trusses, purlins and hip rafters, and the crown's own raked lining; lantern
+     *    beams under the outer trusses carry the existing pendants at their 4.37 m.
+     *  - Verandas: 18-degree thatched lean-tos on the front (to z 13.25) and the east
+     *    (to x -16.2, over the path), tucked under the lower tier's eaves, on exposed
+     *    rafters and eave beams carried by branching timber arms from the facade posts
+     *    and from pilasters on the east mullions: no posts in the forecourt or the path.
+     *  - Facades: glazed bifold leaves and folding louvred timber shutters (closed over
+     *    two western bays), all within the walls' collider margins; a stone-clad rear.
+     *  - Kitchen wing (its collider approved for G3): a closed 13.4 x 5.05 m stone volume
+     *    behind the hall, a low thatched hip tucked under the main rear eave, a louvred
+     *    clerestory, a service door and a wood-fired oven chimney.
+     */
+    function canopyShell(cx,cz) {
+      const tA=Math.tan(36*rad), tB=Math.tan(42*rad), cB=Math.cos(42*rad), sB=Math.sin(42*rad), t18=Math.tan(18*rad);
+      const hx=10.2, hz=7.2, y1=5.0, e=0.26, ov=1.0, W=2*(hx+ov), D=2*(hz+ov), s=5.33;
+      const top1=y1+e+s*tA, cu=W/2-s, cv=D/2-s;                            // 9.132; opening 5.87 x 2.87
+      roof('thatch',cx,y1,cz,W,D,top1-y1,{inset:s,eave:e,caps:'thatchRidge',capSize:[.5,.3],topCaps:false,
+        open:[-hx,hx,-hz,hz],top:false});
+
+      // Crown: two 42-degree planes from 0.35 m beyond the opening to the ridge, gable
+      // ends 0.6 m beyond the band. under(r): its underside r metres from the ridge line.
+      const rim=8.7, yb=9.55, ct=0.28, hd=cv+0.35, gx=cu+0.6;
+      const under=r=>yb+(cv-r)*tB, ridge=under(0)+ct/cB;                    // 12.511
+      for (const sz of sides) {
+        const m=[cB*ct/2,sz*sB*ct/2];                                       // to the planes' mid-thickness
+        box('thatch',cx,(under(hd)+under(0))/2+m[0],cz+sz*hd/2+m[1],2*gx,ct,hd/cB,0,sz*42);
+        for (const sx of sides) {   // barge boards over the planes' gable ends
+          const x=cx+sx*(gx+0.03);
+          beam('woodDark',[x,under(hd)+m[0],cz+sz*hd+m[1]],[x,under(0)+m[0],cz+m[1]],0.06,ct+0.14);
         }
       }
+      beam('thatchRidge',[cx-gx-0.05,ridge+0.04,cz],[cx+gx+0.05,ridge+0.04,cz],0.5,0.3);   // top 12.70
+      for (const sx of sides) cyl('woodDark',cx+sx*(gx+0.03),ridge+0.16,cz,0.14,0.32);     // finials, top 12.83
+      // Lantern band: slats on the long sides, louvred battens filling the gable ends up
+      // to the rake, with sills, the crown plates, corner posts and the gable king posts.
+      for (const sz of sides) {
+        box('slats',cx,(rim+yb)/2,cz+sz*cv,2*cu,yb-rim,0.08);
+        box('woodDark',cx,rim+0.05,cz+sz*cv,2*cu+0.16,0.1,0.16);
+        box('woodDark',cx,yb-0.07,cz+sz*cv,2*gx-0.1,0.14,0.2);
+        for (const sx of sides) box('woodDark',cx+sx*cu,(rim+yb)/2,cz+sz*cv,0.16,yb-rim,0.16);
+      }
+      for (const sx of sides) {
+        const x=cx+sx*cu, n=Math.floor((2*cv-0.2)/0.13);
+        box('woodDark',x,rim+0.05,cz,0.16,0.1,2*cv);
+        for (let i=0;i<=n;i++) {
+          const z=-cv+0.1+i*(2*cv-0.2)/n, top=under(Math.abs(z))-0.03;
+          box('wood',x,(rim+0.1+top)/2,cz+z,0.06,top-rim-0.1,0.05);
+        }
+        box('woodDark',x,yb-0.07,cz,0.18,0.14,2*cv);
+        box('woodDark',x,(yb+under(0))/2,cz,0.14,under(0)-yb,0.14);
+      }
+      // Camera / drone index: the crown in five steps following its planes (tops at each
+      // step's mid-slope), the ridge capping and the finials, rising from 6.95 m inside
+      // the lower tier's own bounds (to 9.13 m), so nothing below that changes.
+      const yp=6.95, nst=5, stp=hd/nst;
+      for (let k=0;k<nst;k++) {
+        const r=hd-k*stp, top=under(r-stp/2)+ct/cB;
+        indexBox('thatch',cx,(yp+top)/2,cz,2*gx+0.12,top-yp,2*r);
+      }
+      indexBox('thatch',cx,(yp+ridge+0.19)/2,cz,2*gx+0.1,ridge+0.19-yp,0.5);
+      for (const sx of sides) indexBox('woodDark',cx+sx*(gx+0.03),(yp+ridge+0.32)/2,cz,0.14,ridge+0.32-yp,0.14);
+
+      // Raked ceilings: the hall's (hipped, rim 8.7 m, ~40 degrees) and the crown's.
+      vault({x:cx,z:cz,axis:'x',span:2*hz,length:2*hx,y:y1,ends:'hip',opening:[2*cv,2*cu],rise:rim-y1,
+        trusses:{at:[-5.5,-1.8,1.8,5.5],size:[0.16,0.26]},purlins:2,cast:true});
+      vault({x:cx,z:cz,axis:'x',span:2*cv,length:2*cu,y:yb-0.03,pitch:42,purlins:1,ridgeBeam:true,cast:true});
+      // Lantern beams under the outer trusses' ties: the pendants keep their 4.37 m mount.
+      const pu=Math.atan2(rim-y1,hz-cv), tieBottom=y1-(0.04+0.13)/Math.cos(pu)-0.13;
+      for (const v of [-5.5,5.5]) box('woodDark',cx+v,(4.37+tieBottom)/2,cz,0.14,tieBottom-4.37,2*hz-0.1);
+      // High louvred band to 4.86 m (the side transoms are raised in dining()) and wall
+      // plates under the eave soffit.
+      box('slats',cx,(4.65+4.86)/2,cz-hz,2*hx,0.21,0.12);
+      box('slats',cx,(4.7+4.86)/2,cz+hz,2*hx,0.16,0.12);
+      for (const sv of sides) box('woodDark',cx,4.93,cz+sv*hz,2*hx+0.24,0.14,0.26);
+      for (const su of sides) box('woodDark',cx+su*hx,4.93,cz,0.24,0.14,2*hz);
+      // Eave soffit boards and rafter tails (west; rear either side of the kitchen wing).
+      for (const sv of sides) box('ceilingWood',cx,y1-0.02,cz+sv*(hz+ov/2),W-0.04,0.04,ov-0.04);
+      for (const su of sides) box('ceilingWood',cx+su*(hx+ov/2),y1-0.02,cz,ov-0.04,0.04,2*hz);
+      const tails={out:ov+0.2,back:0.1,from:[cx,cz]};
+      eaveRafters('woodDark',[cx-hx,cz-hz+0.4],[cx-hx,cz+hz-0.4],y1-0.04,tails);
+      eaveRafters('woodDark',[cx-hx+0.4,cz-hz],[-36.3,cz-hz],y1-0.04,tails);
+      eaveRafters('woodDark',[-21.7,cz-hz],[cx+hx-0.4,cz-hz],y1-0.04,tails);
+
+      // Verandas: 18-degree lean-tos whose high edges (underside 4.70 m) tuck under the
+      // lower tier's front and east eaves; the front one runs on round the south-east
+      // corner. fUnder / eUnder: their undersides.
+      const vHigh=4.70, fz0=11.42, fz1=13.25, vx0=cx-hx-ov, vx1=-16.2, ex0=-18.0, ez0=cz-hz-ov;
+      const fUnder=z=>vHigh-(z-fz0)*t18, eUnder=x=>vHigh-(x-ex0)*t18;
+      shed({x:(vx0+vx1)/2,z:(fz0+fz1)/2,yaw:180,w:vx1-vx0,d:fz1-fz0,low:fUnder(fz1),pitch:18,mat:'thatch',soffit:'ceilingWood'});
+      shed({x:(ex0+vx1)/2,z:(ez0+fz0)/2,yaw:-90,w:fz0-ez0,d:vx1-ex0,low:eUnder(vx1),pitch:18,mat:'thatch',soffit:'ceilingWood'});
+      // Rafters from the facades (under the lower tier's soffit boards) to beyond the
+      // eave beams, which they sit on.
+      const rz=13.05, rx=-16.45, bt=0.2, fl=cz+hz+0.2, el=cx+hx+0.2;
+      const nf=eaveRafters('woodDark',[vx0+0.15,fl],[vx1-0.15,fl],fUnder(fl)-0.03,{from:[cx,cz],out:rz+0.15-fl,back:0,pitch:18,spacing:0.75});
+      eaveRafters('woodDark',[el,ez0+0.15],[el,fz0-0.1],eUnder(el)-0.03,{from:[cx,cz],out:rx+0.15-el,back:0,pitch:18,spacing:0.75});
+      const fbTop=fUnder(rz)-0.17, ebTop=eUnder(rx)-0.17;
+      box('woodDark',(vx0+vx1)/2,fbTop-bt/2,rz,vx1-vx0-0.24,bt,0.22);
+      box('woodDark',rx,ebTop-bt/2,(ez0+0.12+rz+0.11)/2,0.22,bt,rz+0.11-ez0-0.12);
+      // Branching arms: each support's node at 2.8 m sends three arms to the eave beam.
+      // They are trim (no shadow); hidden boxes along each arm index it in four short
+      // pieces, so the headroom and the camera see the arm, not its whole bounding box.
+      const nodeY=2.8;
+      const arm=(a,b)=>{
+        beam('woodDark',a,b,0.13,0.13,'trim',false);
+        for (let k=0;k<4;k++) {
+          const c=[0,1,2].map(i=>a[i]+(b[i]-a[i])*(k+0.5)/4), d=[0,1,2].map(i=>Math.abs(b[i]-a[i])/4+0.13);
+          indexBox('woodDark',c[0],c[1],c[2],d[0],d[1],d[2]);
+        }
+      };
+      for (const x of [cx-hx,-34,-24,cx+hx]) {
+        cyl('woodDark',x,nodeY,cz+hz,0.34,0.2);
+        for (const k of [-1,0,1]) {
+          const tx=x+k*1.5;
+          if (tx<vx0+0.3 || tx>vx1-0.3) continue;                            // no arm beyond the beam's ends
+          arm([x+k*0.08,nodeY+0.05,cz+hz+0.12],[tx,fbTop-bt,rz]);
+        }
+      }
+      cyl('woodDark',cx+hx,nodeY,cz-hz,0.34,0.2);
+      for (const z of [cz-hz,-2.5,0.5,3.5,6.5,9.5,cz+hz]) {
+        const post=z===cz-hz || z===cz+hz;
+        if (!post) box('woodDark',cx+hx+0.13,(1.0+nodeY+0.25)/2,z,0.12,nodeY+0.25-1.0,0.18);  // pilaster on the mullion
+        for (const k of [-1,0,1]) {
+          const tz=z+k*1.3;
+          if (tz<ez0+0.3 || tz>rz-0.1) continue;
+          arm([cx+hx+(post ? 0.14 : 0.2),nodeY+0.05,z+k*0.06],[rx,ebTop-bt,tz]);
+        }
+      }
+      // Front downlights in the veranda soffit, between the rafters (lenses only).
+      const f0=vx0+0.15+0.375, fs=(vx1-vx0-0.3-0.75)/(nf-1);
+      for (const x of [-36.6,-31.4,-26.6,-21.4]) {
+        const lx=f0+(Math.floor((x-f0)/fs)+0.5)*fs, z=12.4;
+        downlight(lx,fUnder(z)-0.03,z,0.045,3.4,z,18,0.55);
+      }
+
+      // Facades: glazed bifold leaves (stiles in the glass) and folding louvred shutters
+      // outside it, 0.1 m off the glass line (within the walls' collider margins). The
+      // front and east leaves have real blades; the western ones (seen only from the
+      // lawn) are framed slatted panels, which keeps the instance count down.
+      let bladed=true;
+      const leaf=(a,b)=>{
+        if (bladed) return screen('wood',a,b,1.02,3.66,{type:'louvres',tilt:40,spacing:0.16,size:[0.08,0.016],
+          frame:{mat:'woodDark',size:[0.05,0.05]},index:'members'});
+        const dx=b[0]-a[0], dz=b[1]-a[1], len=Math.hypot(dx,dz), yaw=Math.atan2(dx,dz)/rad, ux=dx/len, uz=dz/len;
+        box('slats',(a[0]+b[0])/2,2.34,(a[1]+b[1])/2,0.04,2.54,len-0.08,yaw);
+        for (const k of [0.025,len-0.025]) box('woodDark',a[0]+ux*k,2.34,a[1]+uz*k,0.05,2.64,0.05,yaw);
+        for (const y of [1.045,3.635]) box('woodDark',(a[0]+b[0])/2,y,(a[1]+b[1])/2,0.05,0.05,len,yaw);
+      };
+      const fold=(p,al,n,sgn)=>{   // two 0.5 m leaves folded back at p, stacking towards sgn
+        const c=0.5*Math.cos(16*rad), sn=0.5*Math.sin(16*rad);
+        const q0=[p[0]+n[0]*0.1,p[1]+n[1]*0.1];
+        const q1=[q0[0]+sgn*al[0]*c+n[0]*sn,q0[1]+sgn*al[1]*c+n[1]*sn];
+        const q2=[q1[0]+sgn*al[0]*c-n[0]*sn,q1[1]+sgn*al[1]*c-n[1]*sn];
+        leaf(q0,q1); leaf(q1,q2);
+      };
+      const closed=(z0,z1)=>{      // four leaves closed over a western bay
+        let prev=null;
+        for (let i=0;i<=4;i++) {
+          const q=[cx-hx-0.1-(i%2)*0.08,z0+0.1+i*(z1-z0-0.2)/4];
+          if (prev) leaf(prev,q);
+          prev=q;
+        }
+      };
+      for (const xc of [-36.6,-21.4]) for (const k of [-1.24,0,1.24]) box('woodDark',xc+k,2.3,cz+hz,0.06,2.75,0.1);
+      for (const [x,sg] of [[cx-hx+0.3,1],[-34.3,-1],[-23.7,1],[cx+hx-0.3,-1]]) fold([x,cz+hz],[1,0],[0,1],sg);
+      for (const su of sides) for (const z of [-1.0,2.0,5.0,8.0]) box('woodDark',cx+su*hx,2.3,z,0.1,2.75,0.06);
+      for (const z of [-2.5,0.5,3.5,6.5,9.5]) fold([cx+hx,z+0.15],[0,1],[1,0],1);
+      bladed=false;
+      closed(0.5,3.5); closed(6.5,9.5);
+      for (const [z,sg] of [[-2.35,1],[3.65,1],[6.35,-1]]) fold([cx-hx,z],[0,1],[-1,0],sg);
+      // Rear bays beside the kitchen wing: stone cladding and framed timber battens.
+      for (const [x0,x1] of [[cx-hx,-35.7],[-22.3,cx+hx]]) {
+        const xm=(x0+x1)/2;
+        box('stone',xm,2.45,cz-hz-0.18,x1-x0-0.3,4.4,0.06);
+        screen('wood',[xm-0.8,cz-hz-0.25],[xm+0.8,cz-hz-0.25],0.9,4.1,
+          {frame:{mat:'woodDark',size:[0.08,0.06]},spacing:0.12,size:[0.05,0.05],index:'members'});
+      }
+
+      // Kitchen wing: one closed stone volume and its approved walking collider.
+      const kx0=-35.7, kx1=-22.3, kz0=-9.0, kz1=cz-hz-0.15, kh=4.0;
+      const kxc=(kx0+kx1)/2, kzc=(kz0+kz1)/2, kw=kx1-kx0, kd=kz1-kz0;
+      box('stone',kxc,kh/2,kzc,kw,kh,kd);
+      block(kxc,kzc,kw,kd,'wall');                                          // (-29, -6.475, 13.4 x 5.05)
+      // Dark stone plinth and corner quoins (0.05 - 0.06 m proud), a louvred clerestory
+      // on the three outer faces, louvred windows in the sides, a service door with a
+      // timber hood (2.74 m clear) and the oven chimney.
+      box('stoneDark',kxc,0.3,kz0-0.025,kw+0.1,0.6,0.05);
+      for (const su of sides) {
+        const fx=su<0 ? kx0 : kx1;
+        box('stoneDark',fx+su*0.025,0.3,kzc,0.05,0.6,kd);
+        box('stoneDark',fx-su*0.25,kh/2,kz0+0.25,0.62,kh,0.62);
+        box('woodDark',fx+su*0.04,2.95,kzc+0.3,0.1,0.08,kd-1.6);
+        box('slats',fx+su*0.03,3.35,kzc+0.3,0.06,0.72,kd-1.6);
+        box('woodDark',fx+su*0.04,3.75,kzc+0.3,0.1,0.08,kd-1.6);
+        screen('wood',[fx+su*0.05,-5.0],[fx+su*0.05,-7.6],1.1,2.5,{type:'louvres',tilt:35,spacing:0.14,size:[0.09,0.018],
+          frame:{mat:'woodDark',size:[0.08,0.08]},index:'members'});
+        box('woodDark',fx+su*0.05,2.6,-6.3,0.1,0.16,2.9);
+      }
+      box('woodDark',kxc,2.95,kz0-0.04,kw-1.4,0.08,0.1);
+      box('slats',kxc,3.35,kz0-0.03,kw-1.4,0.72,0.06);
+      box('woodDark',kxc,3.75,kz0-0.04,kw-1.4,0.08,0.1);
+      box('woodDark',-31.0,1.3,kz0-0.04,1.4,2.6,0.08);
+      box('wood',-31.0,1.22,kz0-0.07,1.16,2.36,0.04);
+      box('woodDark',-31.0,2.78,kz0-0.4,1.8,0.08,0.8);
+      // Short knee braces under the hood (kept >= 2.6 m clear beside the door).
+      for (const sx of sides) beam('woodDark',[-31.0+sx*0.8,2.67,kz0-0.03],[-31.0+sx*0.8,2.75,kz0-0.42],0.08,0.08);
+      const chx=-25.4, chz=-7.6;
+      box('stone',chx,3.65,chz,1.2,7.3,1.2);
+      box('stoneDark',chx,6.95,chz,1.36,0.16,1.36);
+      box('metalDark',chx,7.36,chz,1.44,0.08,1.44);
+      cyl('metalDark',chx,7.6,chz,0.36,0.4);
+      indexBox('metalDark',chx,(6.95+7.8)/2,chz,1.44,0.85,1.44);
+      // Its roof: a 36-degree thatched hip from 4.0 m, 0.4 m eaves at the sides and rear,
+      // the front edge on the hall's rear wall; 4.82 m under the main eave's soffit.
+      const kdr=kd+0.4, kh2=0.2+(kdr/2)*tA;
+      roof('thatch',kxc,kh,kz1-kdr/2,kw+0.8,kdr,kh2,{eave:0.2,caps:'thatchRidge',capSize:[.42,.26]});
     }
     function dining() {
       const cx=-29, cz=3.4;
@@ -404,6 +1604,9 @@
         box('glass',cx+s*10.2,2.3,cz,0.08,2.75,14.0);
         for (let i=0;i<5;i++) box('woodDark',cx+s*10.2,2.3,-2.5+i*3.0,0.14,2.8,0.16);
         box('woodDark',cx+s*10.2,3.85,cz,0.22,0.18,14.2);
+        // Louvred transom between the head beam and the ceiling (was an open band);
+        // G3: raised to 4.86 m as the high ventilation band under the new eave.
+        box('slats',cx+s*10.2,4.40,cz,0.12,0.92,14.2);
       }
       for (const [x,w] of [[-36.6,5.2],[-21.4,5.2]]) {
         solid('stone',x,0.55,10.6,w,0.7,0.34,'wall');
@@ -414,46 +1617,243 @@
         post(x,10.6,0.2,4.1);
         post(x,-3.8,0.2,4.1);
       }
-      box('ceilingWood',cx,4.45,cz,21.4,0.16,15.4);
-      box('woodDark',cx,4.6,cz,21.6,0.22,15.6);
-      box('gold',cx,4.72,cz,21.65,0.06,15.65);
-      mesh('hip','thatch',cx,6.2,cz,23.4,3.0,17.0);
+      // G3: the flat ceiling, its beams, the roof deck, gold band and hipped roof give
+      // way to the two-tier pavilion roof, raked ceiling and verandas (canopyShell()).
+      canopyShell(cx,cz);
       box('woodDark',cx,4.25,10.6,20.4,0.9,0.3);
-      box('signBoard',cx,4.25,10.82,9.0,1.05,0.12);
-      sign('signDining',cx,4.25,10.9,8.6,1.0);
-      solid('woodDark',cx,0.78,-0.8,13.4,1.06,0.8,'counter');
-      box('marble',cx,1.35,-0.8,13.8,0.1,1.0);
-      for (let i=0;i<40;i++) box('woodLight',-35.4+i*0.33,0.8,-0.38,0.16,0.9,0.04);
-      solid('wood',cx,1.4,-3.45,13.4,2.34,0.35,'shelf');
+      // Fascia sign at the artwork's true 5.12:1 proportion (it was stretched to 8.6:1);
+      // G3: mounted on the facade's head beam, 0.5 m further back and 0.4 m lower than
+      // before (it hung in front of the old ceiling edge), so it reads in full below the
+      // veranda's eave from the forecourt; 2.92 m clear above the open entrance.
+      box('signBoard',cx,3.6,10.82,6.7,1.36,0.1);
+      signFrame(cx,3.6,10.82,6.7,1.36,0.1);
+      sign('signDining',cx,3.6,10.88,6.4,1.25);
+      // Serving bar: fluted counter with a brass foot rail, back bar of walnut and oak
+      // shelves lit from underneath, a stainless chef's station with its hood, pastry
+      // case and espresso machine on the counter, leather bar stools.
+      furn(['counter',13.4,0.8,1.13],cx,0.27,-0.8,180);
+      block(cx,-0.8,13.4,0.8,'counter');
+      box('gold',cx,0.42,-0.28,13.2,0.035,0.035);
+      for (let i=0;i<7;i++) box('gold',-35.2+i*2.2,0.34,-0.34,0.03,0.14,0.1);
+      solid('walnut',cx,1.4,-3.52,13.4,2.34,0.22,'shelf');
       for (const y of [1.45,2.0,2.55]) {
-        box('woodLight',cx,y,-3.2,13.1,0.06,0.42);
+        box('oak',cx,y,-3.2,13.1,0.05,0.42);
+        box('lamp',cx,y-0.035,-3.02,12.9,0.012,0.025);
         for (let i=0;i<14;i++) cyl(i%3?'bottleGreen':'bottleAmber',-35.0+0.47*i,y+0.19,-3.12,0.062,0.3);
       }
-      box('metalLight',-36.3,0.7,-2.2,3.2,0.9,0.8);
+      furn(['chefStation',3.2],-36.3,0.27,-2.2,180);
       block(-36.3,-2.2,3.2,0.8,'kitchen');
-      box('metalLight',-36.3,3.05,-2.0,3.4,0.32,0.9);
-      cyl('metalDark',-36.3,3.65,-2.0,0.08,1.0);
+      furn(['displayCase',1.3],-26.4,1.4,-0.85,180);
+      furn('coffeeMachine',-33.0,1.4,-1.02,0);
       box('metalDark',-22.3,0.85,-2.8,1.5,1.2,0.8);
       box('screen',-22.3,0.9,-2.38,1.15,0.75,0.04);
       for (let i=0;i<6;i++) {
         const x=-34.25+i*2.1;
-        cyl('metalDark',x,0.42,0.15,0.05,0.72);
-        cyl('metalDark',x,0.08,0.15,0.25,0.05);
-        cyl('woodLight',x,0.8,0.15,0.22,0.07);
-        block(x,0.15,0.42,0.42,'stool');
+        furn('barStool',x,0.27,0.15,0);
+        block(x,0.15,0.45,0.45,'stool');
       }
       for (const x of [-34.5,-23.5]) for (const z of [2.4,5.6,8.8]) diningSet(x,0.27,z);
-      for (const x of [-34.5,-23.5]) for (const z of [2.4,5.6,8.8]) {
-        cyl('metalDark',x,3.75,z,0.015,1.15);
-        box('lantern',x,3.0,z,0.24,0.4,0.24);
-        cyl('gold',x,3.22,z,0.16,0.05);
+      // Woven rattan pendants over every table (no collision: they hang above heads).
+      for (const x of [-34.5,-23.5]) for (const z of [2.4,5.6,8.8]) furn(['pendant',1.5,0.3],x,4.37,z,0,{index:false});
+      // Host stand inside the entrance.
+      furn('lectern',-25.2,0.27,9.4,180,{mats:{wood:'walnut'}});
+      block(-25.2,9.4,0.65,0.55,'desk');
+      for (const x of [-37.9,-20.1]) {
+        furn(['vase',0.72],x,0.27,9.85);
+        block(x,9.85,0.4,0.4,'pot');
       }
       for (const [x,z] of [[-35.0,11.6],[-23.0,11.6],[-38.2,12.2],[-19.8,12.2]]) planter(x,z);
-      flowerStrip(-37.0,13.8,5,90,0.62);
-      flowerStrip(-21.0,13.8,5,90,0.62);
+      flowerStrip(-37.0,13.8,5,90,0.62,0.045);
+      flowerStrip(-21.0,13.8,5,90,0.62,0.045);
       infoBoard('dining',-20.5,0.06,13.9,0);
       light(cx,3.5,4.5,26);
       light(cx,3.0,-1.5,14);
+      // G3: the four front downlights now sit in the veranda soffit (canopyShell()).
+    }
+    /*
+     * Stage G1: Garden Villa roof, veranda and elevations, on the unchanged 14.2 x 12 m
+     * walls (x gx +-7.1, z -72..-60) of the villa centred on (gx, gz).
+     *  - Lower tier: thatched hip, 16.6 x 14.0, eave soffit 4.6 m, 33 degrees, no flat
+     *    top; its soffit is opened over the room (roof `open` / `top: false`).
+     *  - Raised crown: 40-degree thatched hip, 8.0 x 5.4, lifted 0.3 m over the lower
+     *    tier on a slatted lantern band; ridge 10.67 m.
+     *  - Inside: a hipped raked ceiling (4.6 m at the walls, rim 7.55 m) with two king-
+     *    post trusses at +-1.85 m (the fan at the centre keeps 0.6 m), purlins and hip
+     *    rafters; the lantern with three stepped timber rings (tumpang sari); the
+     *    crown's own raked lining up to 10.16 m.
+     *  - Veranda: a 2.6 m thatched lean-to (29 degrees, eave 3.4 m) under the lower
+     *    tier's front eave, with a boarded soffit, exposed rafters and a plate on four
+     *    square posts on stone bases (x -36.6, -34.4, -24.6, -22.4; z -57.85), clear of
+     *    the door swing, the route (x -30.9..-28.1), the furniture and the planters. The
+     *    villas marker (x -38, z -57.3) keeps 1.1 m to the roof edge.
+     *  - Rear: stone base, timber pilasters, framed batten privacy screens and a high
+     *    louvred band, all within the back wall's collider margin.
+     */
+    function gardenVillaRoof(gx,gz) {
+      const t33=Math.tan(33*rad), t40=Math.tan(40*rad), t29=Math.tan(29*rad);
+      // Lower tier: eave soffit 4.6, fascia 0.26, rises 4.6 m (inset) at 33 degrees.
+      const y1=4.6, e=0.26, inset=4.6, top1=y1+e+inset*t33;             // 7.847
+      const [cu,cv]=[8.3-inset,7.0-inset];                                  // crown opening half-sizes 3.7 x 2.4
+      roof('thatch',gx,y1,gz,16.6,14.0,top1-y1,{inset,eave:e,caps:'thatchRidge',capSize:[.5,.3],topCaps:false,
+        open:[-7.1,7.1,-6,6],top:false});
+      // Crown: 0.3 m band, 0.3 m overhang beyond the opening, 40 degrees.
+      const y2=top1+0.3, hw=cu+0.3, hd=cv+0.3, ridge=y2+e+hd*t40;           // 10.673
+      roof('thatch',gx,y2,gz,2*hw,2*hd,ridge-y2,{eave:e,caps:'thatchRidge',capSize:[.42,.26],open:[-cu,cu,-cv,cv]});
+      for (const sx of sides) {   // ridge finials
+        cyl('woodDark',gx+sx*(hw-hd),ridge+0.3,gz,0.12,0.42);
+        cyl('gold',gx+sx*(hw-hd),ridge+0.55,gz,0.16,0.08);
+      }
+      // The camera / drone index skips anything starting above 7 m (player.js), so the
+      // crown gets hidden index proxies rising from 6.95 m (inside the lower tier's own
+      // bounds, so nothing changes below 7.85 m): five steps following its 40-degree
+      // hips (tops at each step's mid-slope), the ridge with its caps, and the finials.
+      const yp=6.95, foot=y2+e, step=hd/5;
+      for (let k=0;k<5;k++) {
+        const a=k*step, top=foot+(a+step/2)*t40;
+        indexBox('thatch',gx,(yp+top)/2,gz,2*(hw-a),top-yp,2*(hd-a));
+      }
+      indexBox('thatch',gx,(yp+ridge+0.13)/2,gz,2*(hw-hd)+0.42,ridge+0.13-yp,0.42);
+      for (const sx of sides) indexBox('woodDark',gx+sx*(hw-hd),(yp+ridge+0.59)/2,gz,0.16,ridge+0.59-yp,0.16);
+      // Lantern: slatted band from the inner rim to the stepped rings; the rings close
+      // the band to the crown soffit and step in under the crown lining.
+      const rim=7.55;
+      for (const sz of sides) box('slats',gx,(rim+7.95)/2,gz+sz*cv,2*cu+0.06,7.95-rim,0.06);
+      for (const sx of sides) box('slats',gx+sx*cu,(rim+7.95)/2,gz,0.06,7.95-rim,2*cv);
+      for (let k=0;k<3;k++) {
+        const i0=0.25*k, yc=7.95+0.2*k+0.1, m=k%2 ? 'wood' : 'woodDark';
+        for (const sz of sides) box(m,gx,yc,gz+sz*(cv-i0-0.125),2*(cu-i0),0.2,0.25);
+        for (const sx of sides) box(m,gx+sx*(cu-i0-0.125),yc,gz,0.25,0.2,2*(cv-i0)-0.5);
+      }
+      // Raked ceilings: the room's (hipped, rim level at 7.55) and the crown's (40 deg).
+      vault({x:gx,z:gz,axis:'x',span:12,length:14.2,y:y1,ends:'hip',opening:[2*cv,2*cu],rise:rim-y1,
+        trusses:{at:[-1.85,1.85],size:[0.14,0.22]},purlins:2,cast:true});
+      vault({x:gx,z:gz,axis:'x',span:2*cv,length:2*cu,y:y2,ends:'hip',pitch:40,ridgeBeam:true,cast:true});
+      box('woodDark',gx,5.0,gz,3.56,0.2,0.14);                             // fan beam between the king posts
+      // Wall plates (the front wall's head beam already reaches 4.625).
+      for (const s of sides) box('woodDark',gx+s*7.1,4.54,gz,0.22,0.12,12.0);
+      box('woodDark',gx,4.54,-72.0,14.4,0.12,0.32);
+      // Eave soffits beside and behind the walls: boards, and rafter tails beyond the fascia.
+      box('ceilingWood',gx,4.58,-72.585,16.56,0.04,0.83);
+      for (const s of sides) box('ceilingWood',gx+s*7.785,4.58,gz,1.03,0.04,13.96);
+      eaveRaftersRect('woodDark',gx,gz,14.2,12,4.56,{sides:'we',out:1.45,back:0.1,corner:0.4});
+      eaveRaftersRect('woodDark',gx,gz,14.2,12,4.56,{sides:'n',out:1.25,back:0.1,corner:0.4});
+
+      // Veranda lean-to: low edge (3.4) at z -57.4, rising 29 degrees to the facade.
+      // The plate carries the rafters: its top is their underside over the posts
+      // (soffit lining 0.034 m, rafters 0.14 m deep).
+      const vz=-57.85, plateTop=3.4+(-57.4-vz)*t29-0.034-0.14;
+      shed({x:gx,z:-58.7,yaw:180,w:14.8,d:2.6,low:3.4,pitch:29,thickness:0.25,mat:'thatch',soffit:'ceilingWood'});
+      // G9: the tails over the name board (x gx-3.6, frame 3.26 m wide, top 3.545, back
+      // face z -57.72) stop against the back of its frame instead of running through
+      // the board's top edge; their top edge meets the frame's top (s 3.8 +- 1.665).
+      eaveRafters('woodDark',[gx-7.4,-60],[gx+7.4,-60],3.4+2.6*t29-0.034,{from:[gx,gz],out:2.9,back:0,pitch:29,
+        clip:[[3.8-1.665,3.8+1.665,2.275-0.07*Math.sin(29*rad)]]});
+      box('woodDark',gx,plateTop-0.16,vz,14.8,0.32,0.3);
+      for (const x of [-36.6,-34.4,-24.6,-22.4]) {
+        const y0=x>-35.1 && x<-23.9 ? 0.37 : 0, corner=Math.abs(x-gx)>7;   // deck posts / lawn posts
+        solid('stoneDark',x,(y0+0.75)/2,vz,0.5,0.75-y0,0.5,'column');
+        box('stone',x,0.79,vz,0.38,0.08,0.38);
+        box('gold',x,0.86,vz,0.28,0.06,0.28);
+        const yt=plateTop-0.32;
+        box('wood',x,(0.83+yt)/2,vz,0.24,yt-0.83,0.24);
+        for (const sx of sides) {
+          if (corner && sx===Math.sign(x-gx)) continue;                   // no bracket beyond the plate end
+          beam('woodDark',[x+sx*0.12,yt-0.62,vz],[x+sx*0.72,yt-0.02,vz],0.1,0.12);
+        }
+      }
+
+      // Rear elevation: privacy without a blank wall. Stone base band, pilasters,
+      // framed vertical batten screens either side and a high louvred band in the
+      // middle; everything is within 0.16 m of the wall face (its collider margin).
+      const rz=-72.22;
+      box('stoneDark',gx,0.58,rz,14.2,0.64,0.14);
+      for (const sx of sides) box('woodDark',gx+sx*2.5,2.6,rz,0.22,3.4,0.14);
+      for (const sx of sides) {
+        screen('wood',[gx+sx*6.75,rz-0.02],[gx+sx*2.7,rz-0.02],1.0,4.3,
+          {frame:{mat:'woodDark',size:[0.08,0.1]},panels:2,spacing:0.14,size:[0.05,0.06],index:'members'});
+      }
+      screen('wood',[gx-2.3,rz-0.02],[gx+2.3,rz-0.02],3.0,4.3,{type:'louvres',tilt:40,spacing:0.18,frame:{mat:'woodDark'},index:'members'});
+    }
+    /*
+     * Stage G2: the Lagoon Villa's contemporary shell (lx, lz: its centre). A floating
+     * standing-seam roof plane on stone blades and slim steel posts, a stone-framed upper
+     * front with a timber lintel, a west brise-soleil, timber battens on the upper east
+     * and rear walls, and a composed rear elevation. The building's footprint, floors,
+     * rooms, doors and walking colliders are unchanged except for the blades' two
+     * ground-level colliders.
+     */
+    function lagoonVillaShell(lx,lz) {
+      // Roof plane: 2 degrees, rising to the front. Overhangs from the upper storey it
+      // shelters: 2.4 m beyond its glazing line (z -61.0), 1.5 m beyond its side and rear
+      // wall faces (x lx +- 6.025, z -71.525).
+      const z0=-71.525-1.5, z1=-61.0+2.4, xw=6.025+1.5, d=z1-z0, zc=(z0+z1)/2;
+      const pitch=2, t=0.2, low=7.2;
+      const R=shed({x:lx,z:zc,w:2*xw,d,low,pitch,thickness:t,mat:'seamRoof',soffit:'ceilingWood',
+        fascia:{mat:'metalDark',h:0.32,shape:'box'}});
+      const under=z=>R.under(z-zc)-0.03;                  // underside of the soffit lining at world z
+      // The camera / drone index skips anything starting above 7 m (player.js): four
+      // hidden bands from 6.95 m to the roof's top surface (at each band's mid-slope),
+      // inside the old roof's bounds (6.85 m and up), so nothing below 6.95 m changes.
+      const nb=4, bd=(d+0.08)/nb;
+      for (let k=0;k<nb;k++) {
+        const zm=z0-0.04+(k+0.5)*bd, top=R.under(zm-zc)+t/Math.cos(pitch*rad);
+        indexBox('seamRoof',lx,(6.95+top)/2,zm,2*xw+0.08,top-6.95,bd);
+      }
+      // Slim steel posts carry the plane over the upper storey's timber ceiling (top
+      // 6.91 m): a ventilated shadow gap under the soffit.
+      for (const s of sides) for (let k=0;k<5;k++) {
+        const z=-69.4+k*2.2;
+        box('metalDark',lx+s*6.4,(6.91+under(z))/2,z,0.1,under(z)-6.91,0.1);
+      }
+      for (let k=0;k<6;k++) box('metalDark',lx-6.4+k*2.56,(6.91+under(-71.8))/2,-71.8,0.1,under(-71.8)-6.91,0.1);
+
+      // Stone blades at the balcony's ends; their inner faces (lx +- 5.025) are the
+      // balcony's side-rail colliders. Full height under the roof, stepping down to the
+      // handrail beyond its edge; an upper pier closes each end of the upper glazing; a
+      // steel bearing plate meets the soffit (a shadow joint).
+      const bt=0.45, zf=-59.85, zr=z1-0.1, zb=-57.45, rail=4.88, zg=-60.96;
+      const top=under(zg)-0.08;                            // lowest soffit over the blade, less the plate
+      for (const s of sides) {
+        const bx=lx+s*(5.025+bt/2), px=lx+s*5.525;
+        box('stone',bx,top/2,(zf+zr)/2,bt,top,zr-zf);
+        box('stone',bx,rail/2,(zr+zb)/2,bt,rail,zb-zr);
+        box('stone',px,(3.69+top)/2,(zg+zf)/2,1.0,top-3.69,zf-zg);
+        box('metalDark',bx,top+0.04,(zf+zr)/2,bt-0.1,0.08,zr-zf-0.1);
+        box('metalDark',px,top+0.04,(zg+zf)/2,0.9,0.08,zf-zg-0.1);
+        block(bx,(zf+zb)/2,bt,zb-zf,'wall');
+      }
+      // Timber lintel between the piers over the upper glazing, up to the soffit.
+      const lt=under(-60.22);
+      box('woodDark',lx,(6.76+lt)/2,-60.11,10.05,lt-6.76,0.22);
+      // Two soffit downlights over the balcony (lenses only; no light source).
+      for (const x of [lx-2.6,lx+2.4]) downlight(x,under(-59.35),-59.35,3.88,3.0,-59.35,-pitch,0.6);
+
+      // West brise-soleil: angled timber fins on the slab ledge, in front of the upper
+      // storey's blank west wall, from a sill rail to a head rail under the soffit.
+      // Fins 0.32 m deep at 0.41 m centres turned -35 degrees: edge-on to the approach
+      // from the south-west, closed to the low western sun; the rails (0.26 m) cover
+      // their corners.
+      const wx=lx-6.75, fz0=-71.8, fz1=-60.2, nf=28;
+      for (let i=0;i<=nf;i++) {
+        const z=fz0+i*(fz1-fz0)/nf, ft=under(z)-0.12;
+        box('wood',wx,(3.79+ft)/2,z,0.04,ft-3.79,0.32,-35);
+      }
+      box('woodDark',wx,3.74,(fz0+fz1)/2,0.26,0.1,fz1-fz0+0.5);
+      beam('woodDark',[wx,under(fz0-0.25)-0.07,fz0-0.25],[wx,under(fz1+0.25)-0.07,fz1+0.25],0.26,0.1);
+      for (const z of [fz0-0.2,fz1+0.2]) box('woodDark',wx,(3.69+under(z)-0.02)/2,z,0.12,under(z)-0.02-3.69,0.12);
+      // Upper east and rear walls: framed vertical timber battens on the plaster.
+      const bat={frame:{mat:'woodDark',size:[0.08,0.1]},panels:4,spacing:0.11,size:[0.045,0.07],index:'members'};
+      screen('wood',[lx+6.075,-71.45],[lx+6.075,-61.1],3.95,6.75,bat);
+      screen('wood',[lx-5.9,-71.575],[lx+5.9,-71.575],3.95,6.75,bat);
+
+      // Rear elevation (ground): stone corner piers, a natural-stone panel over the
+      // living-room half and a framed panel of horizontal timber boards over the kitchen
+      // half; all within 0.12 m of the wall's face (its collider margin).
+      const rz=-72.09;
+      for (const s of sides) box('stone',lx+s*6.6,1.835,-71.9,0.5,3.15,0.5);
+      box('stone',lx-3.375,1.815,rz,5.95,3.11,0.08);
+      screen('wood',[lx-0.1,rz-0.02],[lx+6.35,rz-0.02],0.5,3.3,
+        {type:'louvres',tilt:12,spacing:0.16,size:[0.14,0.025],frame:{mat:'woodDark',size:[0.1,0.12]},panels:2,index:'members'});
     }
     function villas() {
       box('path',-17.4,0.025,-20.5,3.0,0.06,69);
@@ -470,64 +1870,125 @@
       flowerStrip(-25.5,-53.2,4,0,0.62);
       flowerStrip(-50.5,-53.2,4,0,0.62);
 
-      // Garden Villa — single-storey thatched pavilion with veranda.
+      // Garden Villa — single-storey thatched pavilion (Stage G1: a bale / joglo-inspired
+      // two-tier roof with a raised crown and a lean-to veranda roof; see gardenVillaRoof()).
       const gx=-29.5, gz=-66.0;
       box('stone',gx,0.13,gz,14.8,0.26,12.6);
-      box('woodLight',gx,0.285,gz,13.6,0.05,11.4);
+      box('deckWood',gx,0.285,gz,13.6,0.05,11.4);   // boarded floor (a walkable surface finish)
       box('deckWood',gx,0.28,-58.8,11.2,0.18,2.4);
       box('stone',gx,0.1,-57.25,3.2,0.2,0.8);
-      solid('plaster',gx,2.15,-72.0,14.4,3.9,0.3,'wall');
+      // Back wall runs up to the ceiling; above the side glazing, a timber head beam
+      // and louvred transom close the former open band under the eaves.
+      solid('plaster',gx,2.34,-72.0,14.4,4.28,0.3,'wall');
       for (const s of sides) {
         solid('stone',gx+s*7.1,0.55,gz,0.34,0.9,12.0,'wall');
         box('glass',gx+s*7.1,2.3,gz,0.08,2.75,11.8);
-        for (let i=0;i<4;i++) box('woodDark',gx+s*7.1,2.3,-70.2+i*3.0,0.14,2.8,0.16);
+        // G1: deep timber reveals. The mullions become 0.5 m fins (0.25 m proud of the
+        // glass outside, within the stone wall's collider margin) over a timber sill,
+        // and each fin carries a pair of folding slatted shutters, folded open on
+        // either side of it.
+        for (let i=0;i<4;i++) {
+          const zf=-70.2+i*3.0;
+          box('woodDark',gx+s*7.15,2.3,zf,0.5,2.8,0.16);
+          for (const sz of sides) {
+            const xa=gx+s*7.16, xb=gx+s*7.33, z0=zf+sz*0.09, z1=z0+sz*0.38, z2=z1+sz*0.38;
+            beam('slats',[xa,2.32,z0],[xb,2.32,z1],0.035,2.6);
+            beam('slats',[xb,2.32,z1],[xa,2.32,z2],0.035,2.6);
+          }
+        }
+        box('woodDark',gx+s*7.1,1.03,gz,0.5,0.06,12.0);
+        box('woodDark',gx+s*7.1,3.76,gz,0.2,0.16,12.0);
+        box('slats',gx+s*7.1,4.16,gz,0.12,0.64,12.0);
       }
       for (const [x,w] of [[-33.475,6.25],[-25.525,6.25]]) {
         solid('stone',x,0.55,-60.0,w,0.7,0.3,'wall');
         box('glass',x,2.3,-60.0,w-0.2,2.75,0.08);
         box('woodDark',x,3.85,-60.0,w,0.18,0.2);
+        // Timber mullions (G1: deep reveal fins, 0.2 m proud of the glass, short of the
+        // lounger) and a transom in line with the door head, over a timber sill.
+        for (let k=1;k<4;k++) box('woodDark',x-w/2+k*w/4,2.3,-60.0,0.08,2.75,0.4);
+        box('woodDark',x,2.76,-60.0,w-0.2,0.07,0.14);
+        box('woodDark',x,0.93,-60.0,w,0.06,0.42);
       }
-      box('glass',gx-0.8,3.25,-60.0,1.7,0.85,0.06);
+      // G1: the glazed transom now sits over the doorway (x -30.35..-28.65; it was
+      // centred 0.8 m to the west, leaving a slot above the door), on a door head.
+      box('glass',gx,3.25,-60.0,1.7,0.85,0.06);
+      box('woodDark',gx,2.88,-60.0,1.7,0.08,0.14);
       box('woodDark',gx,4.15,-60.0,14.4,0.95,0.3);
       villaDoor('garden-villa-door',gx-0.8,-60.0,'Open Garden Villa door');
-      box('signBoard',gx-3.6,4.12,-59.82,4.3,0.72,0.08);
-      sign('signGardenVilla',gx-3.6,4.12,-59.76,4.0,0.66);
-      box('ceilingWood',gx,4.55,gz,15.2,0.14,13.0);
-      box('woodDark',gx,4.7,gz,15.4,0.22,13.2);
-      box('gold',gx,4.78,gz,15.45,0.06,13.25);
-      mesh('hip','thatch',gx,6.05,gz,16.6,2.7,14.4);
-      for (const [x,z] of [[-36.6,-72.0],[-22.4,-72.0],[-36.6,-60.0],[-22.4,-60.0]]) post(x,z,0.26,4.0);
-      box('rug',gx,0.315,-68.5,4.2,0.02,3.2);
-      solid('woodDark',gx,0.48,-69.2,2.4,0.38,2.2,'bed');
-      box('fabricWhite',gx,0.75,-69.2,2.25,0.28,2.05);
-      box('fabricTeal',gx,0.9,-68.6,2.25,0.09,1.02);
-      for (const s of sides) box('fabricIvory',gx+s*0.55,0.96,-70.0,0.9,0.16,0.45);
-      box('woodLight',gx,1.35,-70.3,2.6,1.6,0.12);
-      for (const s of sides) {
-        solid('wood',gx+s*1.65,0.62,-69.8,0.6,0.58,0.5,'table');
-        cyl('lamp',gx+s*1.65,1.05,-69.8,0.12,0.2);
-        cyl('gold',gx+s*1.65,1.18,-69.8,0.14,0.04);
+      // G1: the name board hangs on the veranda plate's face (top 3.475, front z -57.7),
+      // in the west bay off the entrance route, so it still reads from the path.
+      box('signBoard',gx-3.6,3.115,-57.66,3.12,0.72,0.08);   // true 4.27:1 artwork proportion
+      signFrame(gx-3.6,3.115,-57.66,3.12,0.72,0.08);
+      sign('signGardenVilla',gx-3.6,3.115,-57.615,2.82,0.66);
+      gardenVillaRoof(gx,gz);
+      // Corner posts (as post(), same 0.65 m colliders) ending in a slim cap under the
+      // eave soffit (4.6 m) so that nothing reaches into the raked ceiling.
+      for (const [x,z] of [[-36.6,-72.0],[-22.4,-72.0],[-36.6,-60.0],[-22.4,-60.0]]) {
+        cyl('stoneDark',x,0.51,z,0.34,0.5);
+        cyl('woodLight',x,2.62,z,0.25,3.72);
+        cyl('gold',x,0.84,z,0.28,0.12);
+        box('woodDark',x,4.54,z,0.42,0.12,0.42);
+        block(x,z,0.65,0.65,'column');
       }
+      // Bedroom: king bed against the back wall with bedside tables and lamps, a bench
+      // at its foot, a wardrobe in the west corner; a writing desk looks out through
+      // the east glazing. The doorway lane (x -31.5..-28) stays clear.
+      box('rug',gx,0.315,-69.7,4.4,0.02,3.4);
+      furn('bed',gx,0.31,-70.55,180);
+      block(gx,-70.55,2.2,2.3,'bed');
+      for (const s of sides) {
+        furn('nightstand',gx+s*1.45,0.31,-71.38,180);
+        block(gx+s*1.45,-71.38,0.6,0.45,'table');
+        furn('tableLamp',gx+s*1.45,0.92,-71.42);
+      }
+      furn(['bench',1.5,0.42],gx,0.31,-69.15);
+      block(gx,-69.15,1.5,0.42,'bench');
       sign('artHaven',gx+3.6,2.3,-71.8,2.0,2.5);
-      box('rug',-32.6,0.315,-63.2,3.6,0.02,2.8);
-      box('woodDark',-34.3,0.62,-63.2,0.95,0.32,2.3);
-      box('fabricIvory',-34.0,0.82,-63.2,0.24,0.22,2.2);
-      box('fabricGold',-34.25,0.9,-63.8,0.26,0.4,0.75,0,0,8);
-      chair(-30.8,0.31,-63.2,90,'fabricGold');
-      table(-32.2,0.31,-63.2,0.8,0.65,'woodLight');
-      solid('woodDark',-23.2,1.15,-66.5,0.75,1.8,2.4,'cabinet');
-      box('mirror',-23.6,1.4,-66.5,0.05,1.2,1.8);
-      cyl('metalDark',gx,4.0,-66.0,0.04,0.5);
+      furn(['wardrobe',2.0,2.3,0.6],-34.95,0.31,-71.5,180);
+      block(-34.95,-71.5,2.0,0.6,'cabinet');
+      furn(['desk',1.3,0.6],-23.05,0.31,-66.2,90);
+      block(-23.05,-66.2,0.6,1.3,'desk');
+      chair(-23.85,0.31,-66.2,-90,'fabricSand');
+      furn('tableLamp',-23.0,1.07,-66.7);
+      furn('tableDecor',-23.05,1.07,-66.0,90);
+      furn(['vase',0.72],-23.75,0.31,-71.35);
+      block(-23.75,-71.35,0.35,0.35,'pot');
+      // Living area by the west glazing: sofa, coffee table, armchair, floor lamp.
+      box('rugTeal',-33.4,0.315,-63.6,3.8,0.02,2.9);
+      furn(['sofa',2.2],-35.75,0.31,-63.6,-90);
+      block(-35.75,-63.6,0.86,2.2,'sofa');
+      furn(['coffeeTable',1.1,0.6,0.4],-34.15,0.31,-63.6,90);
+      block(-34.15,-63.6,0.6,1.1,'table');
+      furn('tableDecor',-34.15,0.71,-63.6,90);
+      furn('armchair',-32.4,0.31,-63.3,90,{mats:{upholstery:'fabricGold',pillow:'fabricTeal'}});
+      block(-32.4,-63.3,0.85,0.85,'chair');
+      furn('floorLamp',-35.9,0.31,-61.5);
+      // Linen curtains gathered at the corners of the glazing.
+      for (const s of sides) for (const z of [-71.25,-60.85]) furn(['curtain',0.9,3.25],gx+s*6.82,0.31,z,90);
+      for (const x of [-35.95,-23.05]) furn(['curtain',0.9,3.25],x,0.31,-60.4);
+      // G1: the fan's downrod now reaches the beam between the trusses' king posts.
+      cyl('metalDark',gx,4.33,-66.0,0.04,1.16);
       attrs.push(group(`${point(gx,3.75,-66.0)} rotating-object="speed: 95"`,repeat(4,i=>group(`rotation="0 ${i*90} 0"`,
         part('woodDark','box; width: 1.15; height: 0.045; depth: 0.2',0.6,0,0)))));
       model('lounger',gx-2.5,0.37,-58.8,0);
       block(gx-2.5,-58.8,0.71,1.95,'lounger');
-      chair(gx+2.4,0.37,-58.8,0,'fabricGold');
-      table(gx+2.4,0.37,-58.8,0.7,0.7,'woodLight');
+      // Veranda: teak lounge chair facing the garden, with a side table.
+      furn('outdoorChair',gx+2.2,0.37,-58.75,180);
+      block(gx+2.2,-58.75,0.72,0.72,'chair');
+      furn(['cafeTable',0.27,0.5],gx+3.15,0.37,-58.75,0,{mats:{top:'teak',base:'teak'}});
+      block(gx+3.15,-58.75,0.54,0.54,'table');
       for (const [x,z] of [[-35.6,-58.2],[-23.4,-58.2]]) planter(x,z,0.37);
       light(gx,3.1,-62.5,16);
+      // G1: the three veranda downlights sit in the raked veranda soffit, each between
+      // two rafters (rafters at x -36.6 + i * 0.6174), spilling on the deck as before.
+      for (const i of [1,13,19]) {
+        const x=-36.6+(i+0.5)*14.2/23, z=-59.3, ceil=3.4+(-57.4-z)*Math.tan(29*rad)-0.034;
+        downlight(x,ceil,z,0.37,3.0,-59.0,29,0.48);
+      }
 
-      // Lagoon Villa — two-level modern residence with upper balcony.
+      // Lagoon Villa — two-level modern residence with upper balcony (Stage G2: a
+      // floating roof plane, stone blades and timber screens; see lagoonVillaShell()).
       const lx=-46.5, lz=-66.0;
       box('stone',lx,0.13,lz,13.8,0.26,12.2);
       box('marble',lx,0.285,lz,12.8,0.05,11.2);
@@ -537,16 +1998,22 @@
       for (const s of sides) {
         solid('stone',lx+s*6.6,0.55,lz,0.34,0.8,11.9,'wall');
         box('glass',lx+s*6.6,2.2,lz,0.08,2.5,11.7);
-        for (let i=0;i<4;i++) box('woodDark',lx+s*6.6,2.2,-70.0+i*3.0,0.14,2.6,0.16);
+        // G2: deep timber mullions (within the stone wall's collider) over a timber sill.
+        for (let i=0;i<4;i++) box('woodDark',lx+s*6.6,2.2,-70.0+i*3.0,0.3,2.6,0.12);
+        box('woodDark',lx+s*6.6,0.98,lz,0.42,0.06,11.9);
       }
       for (const [x,w] of [[-50.225,5.75],[-42.775,5.75]]) {
         solid('stone',x,0.55,-60.0,w,0.7,0.3,'wall');
         box('glass',x,2.2,-60.0,w-0.2,2.5,0.08);
       }
-      box('glass',lx-0.8,3.13,-60.0,1.7,0.55,0.06);
+      // G2: the glazed transom now sits over the doorway (x -47.35..-45.65; it was
+      // centred 0.8 m to the west, leaving a slot above the door), on a door head.
+      box('glass',lx,3.13,-60.0,1.7,0.55,0.06);
+      box('woodDark',lx,2.86,-60.0,1.7,0.06,0.14);
       villaDoor('lagoon-villa-door',lx-0.8,-60.0,'Open Lagoon Villa door');
-      box('signBoard',lx-3.4,3.2,-59.82,4.0,0.66,0.08);
-      sign('signLagoonVilla',lx-3.4,3.2,-59.76,3.7,0.6);
+      box('signBoard',lx-3.4,3.2,-59.82,2.86,0.66,0.08);    // true 4.27:1 artwork proportion
+      signFrame(lx-3.4,3.2,-59.82,2.86,0.66,0.08);
+      sign('signLagoonVilla',lx-3.4,3.2,-59.76,2.56,0.6);
       // Upper floor slab and ceiling, split around the stairwell (x -42.6..-40.725, z -66.1..-62.4).
       for (const [x0,x1,z0,z1] of [[-53.4,-42.6,-72.1,-59.9],[-42.6,-39.6,-72.1,-66.1],[-42.6,-39.6,-62.4,-59.9],[-40.725,-39.6,-66.1,-62.4]]) {
         span('woodDark',x0,x1,3.55,0.28,z0,z1);
@@ -554,7 +2021,7 @@
       }
       // Walkable upper floor (top 3.89 m): bedroom, stair landing and balcony.
       for (const [x0,x1,z0,z1] of [[-52.3,-42.6,-71.3,-61.0],[-42.6,-40.725,-71.3,-66.1],[-42.6,-40.725,-62.4,-61.0]]) {
-        span('woodLight',x0,x1,3.875,0.03,z0,z1);
+        span('deckWood',x0,x1,3.875,0.03,z0,z1);
         walk(x0,x1,z0,z1,3.89);
       }
       walk(-51.6,-41.4,-61.0,-57.6,3.88);
@@ -574,9 +2041,9 @@
       box('plaster',-40.62,1.86,-63.825,0.25,3.1,7.35);
       box('plaster',-42.6,1.86,-61.275,0.1,3.1,2.25);
       // Upstairs glass balustrade around the stairwell.
-      box('glass',-42.6,4.39,-64.25,0.04,1.0,3.7);
+      box('glassRail',-42.6,4.39,-64.25,0.04,1.0,3.7);
       box('gold',-42.6,4.92,-64.25,0.08,0.06,3.75);
-      box('glass',-41.66,4.39,-66.1,1.87,1.0,0.04);
+      box('glassRail',-41.66,4.39,-66.1,1.87,1.0,0.04);
       box('gold',-41.66,4.92,-66.1,1.95,0.06,0.08);
       for (const [x,z] of [[-42.6,-66.1],[-42.6,-62.4],[-40.75,-66.1]]) box('woodDark',x,4.4,z,0.07,1.04,0.07);
       // Stair colliders: a balustrade on every level, the walls at ground level and
@@ -585,47 +2052,94 @@
       block(-42.6,-61.275,0.1,2.25,'wall');
       block(-40.62,-63.825,0.25,7.35,'wall');
       levelBlock(-41.66,-66.1,1.9,0.1,'rail',3.6,9);
-      box('deckWood',lx,3.78,-59.3,10.4,0.2,3.4);
-      for (const x of [-50.6,-42.4]) post(x,-57.8,0.2,2.9);
-      box('glass',lx,4.35,-57.65,10.4,0.95,0.06);
-      box('gold',lx,4.85,-57.65,10.5,0.06,0.12);
-      for (const s of sides) {
-        box('glass',lx+s*5.1,4.35,-59.3,0.06,0.95,3.3);
-        box('gold',lx+s*5.1,4.85,-59.3,0.12,0.06,3.4);
+      box('deckWood',lx,3.785,-59.3,10.4,0.19,3.4);   // underside clear of the ceiling (no z-fighting)
+      // Crisp rendered slab edge around the upper floor and the balcony.
+      box('plaster',lx,3.55,-72.17,13.95,0.36,0.1);
+      for (const s of sides) box('plaster',lx+s*6.93,3.55,-66.0,0.1,0.36,12.3);
+      box('plaster',lx,3.55,-59.84,13.95,0.36,0.1);
+      box('plaster',lx,3.74,-57.56,10.5,0.32,0.08);
+      // G2: slim steel columns on stone plinths under the balcony's front edge (same
+      // 0.65 m colliders as the former round posts); the stone blades close its ends,
+      // so the side glass rails go; a timber handrail replaces the gold cap.
+      for (const x of [-50.6,-42.4]) {
+        box('stoneDark',x,0.495,-57.8,0.36,0.25,0.36);
+        box('metalDark',x,(0.62+3.69)/2,-57.8,0.16,3.69-0.62,0.16);
+        block(x,-57.8,0.65,0.65,'column');
       }
-      for (const x of [-48.6,-44.4]) chair(x,3.88,-58.5,0,'fabricTeal','woodLight');
-      table(lx,3.88,-58.3,0.9,0.65,'woodLight');
+      for (const x of [-50.2,-43.6]) downlight(x,3.68,-58.9,0.37,3.0);
+      box('glassRail',lx,4.35,-57.65,10.05,0.95,0.06);
+      box('woodDark',lx,4.85,-57.65,10.05,0.06,0.1);
+      // Balcony: teak lounge chairs facing the view, either side of a side table
+      // (the doorway lane at x -45.1 stays clear).
+      for (const x of [-48.6,-43.75]) furn('outdoorChair',x,3.88,-58.5,180,{mats:{cushion:'fabricSand'}});
+      furn(['cafeTable',0.3,0.5],lx,3.88,-58.4,0,{mats:{top:'teak',base:'teak'}});
       for (const x of [-50.5,-42.5]) planter(x,-58.2,3.88);
       box('plaster',lx,5.3,-71.4,12.0,3.0,0.25);
       for (const s of sides) box('plaster',lx+s*5.9,5.3,-66.2,0.25,3.0,10.4);
       // Upstairs glass front with an open doorway (x -45.9..-44.35) onto the balcony.
-      box('glass',-49.1,5.3,-61.0,6.4,2.7,0.08);
-      box('glass',-42.525,5.3,-61.0,3.65,2.7,0.08);
+      // Panes end 2 cm inside the door jambs (their edges were flush with the jamb faces).
+      box('glass',-49.11,5.3,-61.0,6.38,2.7,0.08);
+      box('glass',-42.515,5.3,-61.0,3.63,2.7,0.08);
       box('woodDark',-45.125,6.45,-61.0,1.55,0.4,0.16);
       for (const x of [-45.95,-44.3]) box('woodDark',x,5.3,-61.0,0.1,2.8,0.18);
-      for (let i=0;i<5;i++) box('woodDark',-51.4+i*2.45,5.3,-61.0,0.12,2.8,0.16);
+      // G2: the end mullions meet the stone piers' faces; the head beam ends at the walls.
+      for (const x of [-51.465,-48.95,-46.5,-44.05,-41.535]) box('woodDark',x,5.3,-61.0,0.12,2.8,0.16);
+      box('woodDark',lx,6.72,-61.0,12.05,0.14,0.18);   // head beam closing the strip under the ceiling
       box('ceilingWood',lx,6.85,lz,13.0,0.12,11.8);
-      box('woodDark',lx,6.94,lz,13.4,0.18,12.2);
-      box('gold',lx,7.03,lz,13.45,0.05,12.25);
-      mesh('hip','tealRoof',lx,7.95,lz,15.2,2.2,13.8);
-      box('rug',-49.5,0.315,-65.5,4.4,0.02,3.8);
-      box('woodDark',-51.6,0.62,-65.5,0.95,0.32,2.8);
-      box('fabricIvory',-51.3,0.82,-65.5,0.24,0.22,2.7);
-      box('fabricTeal',-51.55,0.9,-65.0,0.26,0.4,1.7,0,0,8);
-      table(-48.4,0.31,-65.5,0.9,0.8,'woodLight');
-      chair(-47.0,0.31,-65.5,90,'fabricGold');
-      // Dining table sits west of the staircase.
+      // G2: the hipped roof, its deck and gold band give way to the floating roof plane.
+      lagoonVillaShell(lx,lz);
+      // Living room by the west glazing: sofa, two armchairs, coffee table, floor lamp,
+      // and a console with a lamp against the back wall.
+      box('rugTeal',-50.6,0.315,-65.3,3.9,0.02,3.4);
+      furn(['sofa',2.4],-52.45,0.31,-65.3,-90,{mats:{upholstery:'fabricCharcoal',pillowA:'fabricRust',pillowB:'fabricSand'}});
+      block(-52.45,-65.3,0.86,2.4,'sofa');
+      furn(['coffeeTable',1.2,0.65,0.4],-50.85,0.31,-65.3,90,{mats:{top:'marble'}});
+      block(-50.85,-65.3,0.65,1.2,'table');
+      furn('tableDecor',-50.85,0.71,-65.3,90);
+      for (const z of [-64.45,-66.15]) {
+        furn('armchair',-49.25,0.31,z,90,{mats:{upholstery:'fabricSand',pillow:'fabricRust'}});
+        block(-49.25,z,0.85,0.85,'chair');
+      }
+      furn('floorLamp',-52.6,0.31,-63.55);
+      furn(['desk',1.8,0.45],-50.2,0.31,-71.45,180);
+      block(-50.2,-71.45,1.8,0.45,'cabinet');
+      furn('tableLamp',-50.8,1.07,-71.5);
+      furn('vase',-49.6,1.07,-71.45);
+      for (const z of [-71.3,-60.7]) furn(['curtain',0.9,3.0],-52.85,0.31,z,90);
+      // Dining for four west of the staircase, under a rattan pendant.
       table(-44.8,0.31,-64.0,1.5,0.85,'woodLight');
-      chair(-44.8,0.31,-65.05,180,'fabricIvory');
-      chair(-44.8,0.31,-62.95,0,'fabricIvory');
-      solid('woodDark',-43.0,0.9,-70.2,3.2,1.3,0.7,'counter');
-      box('marble',-43.0,1.58,-70.2,3.4,0.08,0.85);
-      box('rug',lx,3.905,-68.2,3.8,0.02,3.0);
-      solid('woodDark',lx,4.1,-68.6,2.2,0.34,2.0,'bed');
-      box('fabricWhite',lx,4.35,-68.6,2.05,0.25,1.85);
-      box('fabricGold',lx,4.49,-68.1,2.05,0.08,0.9);
-      box('woodLight',lx,4.9,-69.6,2.35,1.3,0.12);
-      cyl('lampCool',lx-1.6,5.4,-68.4,0.14,0.24);
+      for (const ox of [-0.4,0.4]) {
+        chair(-44.8+ox,0.31,-64.65,180,'fabricSand','woodLight');
+        chair(-44.8+ox,0.31,-63.35,0,'fabricSand','woodLight');
+      }
+      furn(['tableSetting',0.85],-44.8,1.07,-64.0);
+      block(-44.8,-64.0,1.5,1.9,'table');
+      furn(['pendant',1.05,0.26],-44.8,3.41,-64.0,0,{index:false});
+      // Kitchen: fitted run along the back wall and an island with counter stools.
+      furn(['kitchenRun',4.4],-42.55,0.31,-71.44,180);
+      block(-42.55,-71.44,4.4,0.62,'counter');
+      furn(['island',3.2,0.8],-43.0,0.31,-69.9,180);
+      block(-43.0,-69.9,3.2,0.8,'counter');
+      for (const x of [-44.0,-42.9]) {
+        furn(['barStool',1,0.58],x,0.31,-68.95,0);
+        block(x,-68.95,0.42,0.42,'stool');
+      }
+      // Upstairs suite: bed with bedside tables and lamps, bench, wardrobe, reading
+      // chair by the glazing and a writing desk on the landing side.
+      box('rugTeal',lx,3.905,-68.35,3.8,0.02,3.0);
+      furn('bed',lx,3.89,-68.85,180,{mats:{headboard:'fabricTeal',throw:'fabricSand',accent:'fabricRust'}});
+      for (const s of sides) {
+        furn('nightstand',lx+s*1.45,3.89,-69.78,180);
+        furn('tableLamp',lx+s*1.45,4.5,-69.82);
+      }
+      furn(['bench',1.5,0.42],lx,3.89,-67.45);
+      furn(['wardrobe',2.0,2.3,0.6],-51.95,3.89,-68.4,-90);
+      furn('armchair',-50.7,3.89,-62.3,180,{mats:{upholstery:'fabricSand',pillow:'fabricTeal'}});
+      furn(['cafeTable',0.25,0.5],-49.75,3.89,-62.2);
+      furn(['desk',1.2,0.55],-41.05,3.89,-69.6,90);
+      chair(-41.85,3.89,-69.6,-90,'fabricTeal');
+      furn('tableLamp',-41.05,4.65,-70.0);
+      for (const x of [-51.7,-46.65]) furn(['curtain',0.9,2.55],x,3.89,-61.28);
       model('lounger',lx+2.2,0.37,-58.8,0);
       block(lx+2.2,-58.8,0.71,1.95,'lounger');
       for (const [x,z] of [[-52.6,-58.2],[-40.4,-58.2]]) planter(x,z,0.37);
@@ -636,7 +2150,16 @@
       for (const s of sides) up(lx+s*5.9,-66.2,0.3,10.4,'wall');
       up(-49.1,-61.0,6.4,0.2,'glass');
       up(-42.525,-61.0,3.65,0.2,'glass');
-      up(lx,-68.6,2.3,2.1,'bed');
+      up(lx,-68.85,2.3,2.3,'bed');
+      for (const s of sides) up(lx+s*1.45,-69.78,0.6,0.45,'table');
+      up(lx,-67.45,1.5,0.42,'bench');
+      up(-51.95,-68.4,0.6,2.0,'cabinet');
+      up(-50.7,-62.3,0.85,0.85,'chair');
+      up(-49.75,-62.2,0.5,0.5,'table');
+      up(-41.05,-69.6,0.55,1.2,'desk');
+      up(-41.85,-69.6,0.5,0.5,'chair');
+      for (const x of [-48.6,-43.75]) up(x,-58.5,0.72,0.72,'chair');
+      up(lx,-58.4,0.6,0.6,'table');
       up(lx,-57.65,10.4,0.15,'rail');
       for (const s of sides) up(lx+s*5.1,-59.3,0.15,3.4,'rail');
       for (const x of [-50.5,-42.5]) up(x,-58.2,0.8,0.8,'pot');
@@ -644,7 +2167,9 @@
       light(lx,6.2,-66.5,12,'#ffe6bd');
 
       box('signBoard',-38,2.4,-60.2,3.2,0.7,0.1);
-      sign('signVillas',-38,2.4,-60.12,3.0,0.64);
+
+      signFrame(-38,2.4,-60.2,3.2,0.7,0.1);
+      sign('signVillas',-38,2.4,-60.12,3.0,0.586);   // true 5.12:1 artwork proportion
       for (const s of sides) box('woodDark',-38+s*1.6,1.2,-60.2,0.12,2.4,0.12);
       infoBoard('villas',-38,0.06,-59.6,0);
       for (const [x,z,size] of [[-38.0,-65.5,0.75],[-20.8,-63.0,0.9],[-54.8,-73.2,0.85],[-22.0,-73.5,0.85],[-38.0,-74.0,0.9]]) {
@@ -655,19 +2180,159 @@
       flowerStrip(-34.0,-57.6,2,0,0.6);
       flowerStrip(-42.0,-57.6,2,0,0.6);
     }
+    /*
+     * Stage G4: the Conference Centre's contemporary civic envelope (from conference()).
+     *  - Roof: a 25-degree standing-seam hip (was 17 degrees) over 28 x 20 m, its eaves
+     *    1.65 m beyond the fins at the sides and rear, lined in timber over exposed
+     *    glulam outriggers that continue the facade fins, with a dark metal fascia.
+     *  - Lantern: the light well (x 31..45, z -42.5..-36.5) rises through the steeper
+     *    roof to a taller clerestory, 1.3 m of glass between metal fins, under a
+     *    floating flat roof with 1 m overhangs, a timber soffit and a metal fascia.
+     *  - Porte-cochere: the flat entrance canopy becomes a floating plane at 5.75 m on
+     *    the two existing column positions (their colliders unchanged): square timber
+     *    shafts on stone plinths with metal shoes and nodes, steel Y-arms to a glulam
+     *    beam, exposed joists, a slatted soffit and a deep slat-faced lintel carrying the sign.
+     *  - Facades: metal fins on the front glazing under a timber brise-soleil, a timber
+     *    entrance portal and a slatted head band; metal-edged side and rear fins over a
+     *    taller stone base with a dark coping; a stone-clad bay on the rear, behind the stage.
+     *  - Interior: glulam beams under the slatted ceiling, two of them framing the light
+     *    well, and slatted timber linings on the hall's side walls.
+     * No new walking colliders: outside, everything new stays within ~0.12 m of the
+     * existing wall colliders, inside a column's collider, or above 3.6 m.
+     */
+    function conferenceShell(cx,cz) {
+      const well=[31,45,-42.5,-36.5], tP=Math.tan(25*rad);
+      // Main roof: x 24..52, z -49.3..-29.3. The 5.5 m inset keeps a flat top round the
+      // light well; the roof stays one 'hip' instance (its bounding box 4.98..7.69 m).
+      const rz=-39.3, rw=28, rd=20, rs=5.5, re=0.14, rh=re+rs*tP, top=4.98+rh;
+      const X0=cx-rw/2, X1=cx+rw/2, Z0=rz-rd/2, Z1=rz+rd/2;
+      roof('seamRoof',cx,4.98,rz,rw,rd,rh,{inset:rs,eave:re,hole:[well[0]-cx,well[1]-cx,well[2]-rz,well[3]-rz],
+        caps:'roofRidge',capSize:[.2,.08]});
+      for (const s of sides) {
+        box('metalDark',cx+s*(rw/2+0.02),5.06,rz,0.04,0.2,rd+0.08);
+        box('metalDark',cx,5.06,rz+s*(rd/2+0.02),rw,0.2,0.04);
+      }
+      // Timber soffit round the eaves (the deck rim, x 25.5..50.5, z -47.4..-29.6, is
+      // the wall plate), and glulam outriggers on the fin lines of the sides and rear.
+      const lin=(x0,x1,z0,z1)=>mesh('trim','ceilingWood',(x0+x1)/2,4.965,(z0+z1)/2,x1-x0,0.03,z1-z0,0,0,0,null,false);
+      lin(X0+0.03,25.5,Z0+0.03,Z1-0.03); lin(50.5,X1-0.03,Z0+0.03,Z1-0.03);
+      lin(25.5,50.5,Z0+0.03,-47.4); lin(25.5,50.5,-29.6,Z1-0.03);
+      for (const s of sides) for (let i=0;i<12;i++) box('woodDark',cx+s*12.93,4.76,-46.3+i*1.42,1.74,0.38,0.16);
+      for (let i=0;i<16;i++) box('woodDark',26.6+i*1.52,4.76,-48.18,0.16,0.38,1.84);
+      // Lantern: the well's plaster lining rises to the roof's flat top; a metal curb,
+      // the clerestory glass with transoms and fins, and a floating flat roof. Above
+      // 7 m the parts are not indexed, so a hidden proxy gives the camera and drone
+      // the lantern's volume.
+      const gy0=top+0.1, gy1=gy0+1.3, ly=gy1+0.04, gm=(gy0+gy1)/2, gh=gy1-gy0;
+      for (const s of sides) {
+        const zE=s>0 ? well[3] : well[2], xE=s>0 ? well[1] : well[0];
+        box('wellPlaster',38,(4.77+top)/2,zE-s*0.05,14,top-4.77,0.1);
+        box('wellPlaster',xE-s*0.05,(4.77+top)/2,-39.5,0.1,top-4.77,6);
+        box('metalDark',38,top+0.05,zE,14.2,0.1,0.16);
+        box('metalDark',xE,top+0.05,-39.5,0.16,0.1,6.2);
+        box('glass',38,gm,zE,14,gh,0.06);
+        box('glass',xE,gm,-39.5,0.06,gh,6);
+        for (const y of [gy0+0.04,gy1-0.04]) {
+          box('metalDark',38,y,zE,14.08,0.08,0.1);
+          box('metalDark',xE,y,-39.5,0.1,0.08,6.08);
+        }
+      }
+      for (let i=0;i<=10;i++) for (const z of [well[2],well[3]]) box('metalDark',31+i*1.4,gm,z,0.06,gh,0.26);
+      for (let i=1;i<5;i++) for (const x of [well[0],well[1]]) box('metalDark',x,gm,-42.5+i*1.2,0.26,gh,0.06);
+      box('skylight',38,ly-0.05,-39.5,13.9,0.04,5.9);   // diffuser (lit by the clerestory)
+      mesh('trim','ceilingWood',38,ly-0.015,-39.5,15.96,0.03,7.96,0,0,0,null,false);
+      box('seamRoof',38,ly+0.125,-39.5,16,0.25,8);
+      for (const s of sides) {
+        box('metalDark',38,ly+0.12,-39.5+s*4.02,16.08,0.32,0.04);
+        box('metalDark',38+s*8.02,ly+0.12,-39.5,0.04,0.32,8);
+      }
+      indexBox('metalDark',38,(6.95+ly+0.28)/2,-39.5,16.1,ly+0.28-6.95,8.1);
+      // Porte-cochere on the two existing column positions.
+      for (const x of [31.0,45.0]) {
+        block(x,-25.2,0.65,0.65,'column');
+        box('stoneDark',x,0.25,-25.2,0.6,0.5,0.6);
+        box('metalDark',x,0.56,-25.2,0.44,0.12,0.44);
+        box('woodLight',x,2.06,-25.2,0.34,2.88,0.34);
+        box('metalDark',x,3.62,-25.2,0.44,0.24,0.44);
+        box('metalDark',x,4.47,-25.2,0.16,1.46,0.16);
+        for (const s of sides) beam('metalDark',[x+s*0.12,3.66,-25.2],[x+s*2.3,5.2,-25.2],0.16,0.16);
+      }
+      box('woodDark',cx,5.45,-25.2,21.8,0.5,0.3);                       // glulam beam
+      for (let k=0;k<=10;k++) box('woodDark',28+2*k,5.59,-26.5,0.12,0.26,6.0);   // joists
+      box('slats',cx,5.735,-26.5,21.96,0.03,6.16);                      // soffit
+      box('seamRoof',cx,5.875,-26.5,22,0.25,6.2);                       // x 27..49, z -29.6..-23.4
+      box('metalDark',cx,5.35,-23.45,22.08,1.3,0.1);                    // front lintel, 4.7..6.0
+      box('slats',cx,5.35,-23.392,21.9,1.12,0.016);                     // its slatted face
+      box('gold',cx,4.715,-23.45,22.1,0.03,0.12);
+      for (const s of sides) box('metalDark',cx+s*11.02,5.825,-26.55,0.04,0.35,6.1);
+      box('metalDark',cx,5.825,-29.62,22.08,0.35,0.04);
+      for (const x of [29,33,43,47]) downlight(x,5.715,-27.3,0.052,3.4,-27.3,0,0.8);
+      // Canopy sign at the artwork's true 5.12:1 proportion, on the lintel (G4: it was
+      // on the old canopy's fascia, 0.6 m further out and 0.5 m lower).
+      box('signBoard',cx,5.35,-23.36,6.5,1.32,0.06);
+      signFrame(cx,5.35,-23.36,6.5,1.32,0.06);
+      sign('signConference',cx,5.35,-23.32,6.15,1.2);
+      // Front: a slatted head band, a metal band under the eave, a timber entrance portal
+      // and a timber brise-soleil over the upper glass of both bays.
+      box('slats',cx,4.1,-29.825,24.0,1.0,0.02);
+      box('metalDark',cx,4.79,-29.82,25.0,0.38,0.06);
+      for (const x of [35.0,41.0]) box('woodDark',x,1.935,-30.0,0.14,3.33,0.36);
+      box('woodDark',cx,3.54,-30.0,6.14,0.12,0.36);
+      for (const [x0,x1] of [[26.2,34.9],[41.1,49.8]]) {
+        screen('wood',[x0,-29.77],[x1,-29.77],2.9,3.6,{type:'louvres',tilt:35,spacing:0.17,size:[0.12,0.025],
+          frame:{mat:'metalDark',size:[0.04,0.05]},index:'members'});
+      }
+      // Side and rear fins edged in metal; the rear's central bay (x 32.75..43.25,
+      // behind the stage) is stone-clad with two dark reveals.
+      for (const s of sides) for (let i=0;i<12;i++) box('metalDark',cx+s*12.365,2.55,-46.3+i*1.42,0.03,3.3,0.14);
+      for (let i=0;i<16;i++) if (i<5 || i>10) box('metalDark',26.6+i*1.52,2.55,-47.585,0.14,3.3,0.03);
+      box('stone',38,2.755,-47.32,10.36,2.99,0.1);
+      for (const y of [2.26,3.26]) box('stoneDark',38,y,-47.38,10.36,0.04,0.02);
+      // Hall: glulam beams under the slatted ceiling (underside 4.21 m), two framing the
+      // light well with trimmers at its ends; slatted linings on the side walls.
+      for (const z of [-42.65,-36.35,-34.0,-31.3]) box('woodDark',cx,4.42,z,23.6,0.42,0.3);
+      for (const x of [30.85,45.15]) box('woodDark',x,4.42,-39.5,0.3,0.42,5.7);
+      for (const s of sides) box('slats',cx+s*11.735,2.45,-41.55,0.03,4.36,10.8);
+    }
     function conference() {
       const cx=38, cz=-38.5;
-      box('path',38,0.023,-13.0,4.0,0.06,17.0);
+      box('path',38,0.023,-12.875,4.0,0.06,16.75);   // ends at the paving (z -21.25)
       box('paving',38,0.024,-24.5,20,0.055,6.5);
       box('stone',cx,0.11,cz,24.8,0.22,17.6);
       box('carpet',cx,0.245,-41.5,23.4,0.05,11.0);
       box('marble',cx,0.245,-33.0,23.4,0.05,6.0);
       solid('plaster',cx,2.4,-47.1,24.2,4.4,0.3,'wall');
       for (const s of sides) solid('plaster',cx+s*11.9,2.4,cz,0.3,4.4,17.0,'wall');
+      // Side and rear elevations: stone plinth, a rhythm of vertical timber fins with
+      // tall slot windows between them, and a timber cornice under the eaves.
+      // G4: the stone base rises to 1.2 m under a dark coping.
+      for (const s of sides) {
+        const xo=cx+s*12.1;
+        box('stone',xo,0.65,cz,0.12,1.1,17.2);
+        box('stoneDark',xo+s*0.02,1.23,cz,0.18,0.06,17.3);
+        box('woodDark',cx+s*12.15,4.35,cz,0.3,0.2,17.6);
+        for (let i=0;i<12;i++) {
+          const z=-46.3+i*1.42;
+          box('woodDark',cx+s*12.2,2.55,z,0.3,3.3,0.14);
+          if (i<11) box('glassDark',cx+s*12.07,2.6,z+0.71,0.03,2.2,0.86);
+        }
+        block(cx+s*12.15,cz,0.6,17.4,'wall');
+      }
+      box('stone',cx,0.65,-47.31,24.6,1.1,0.12);
+      box('stoneDark',cx,1.23,-47.33,24.7,0.06,0.18);
+      box('woodDark',cx,4.35,-47.36,24.9,0.2,0.3);
+      // G4: fins 5..10 and their slots give way to the stone-clad central bay.
+      for (let i=0;i<16;i++) {
+        const x=26.6+i*1.52;
+        if (i<5 || i>10) box('woodDark',x,2.55,-47.42,0.14,3.3,0.3);
+        if (i<4 || (i>10 && i<15)) box('glassDark',x+0.76,2.6,-47.28,0.94,2.2,0.03);
+      }
+      block(cx,-47.35,24.9,0.6,'wall');
       for (const [x,w] of [[30.55,8.9],[45.45,8.9]]) {
         solid('stone',x,0.55,-30.0,w,0.9,0.34,'wall');
         box('glass',x,2.35,-30.0,w-0.25,2.9,0.08);
-        for (let i=0;i<6;i++) box('woodDark',x-w/2+0.5+i*(w-1)/5,2.35,-30.0,0.1,2.95,0.16);
+        // G4: metal fins at twice the old mullions' rhythm, inside the wall's collider.
+        for (let i=0;i<11;i++) box('metalDark',x-w/2+0.5+i*(w-1)/10,2.35,-30.0,0.07,2.95,0.32);
       }
       box('plaster',cx,4.1,-30.0,24.0,1.0,0.32);
       for (const [x,w] of [[29.65,7.1],[46.35,7.1]]) {
@@ -675,49 +2340,174 @@
         for (let i=0;i<5;i++) box('woodLight',x-w/2+0.6+i*(w-1.2)/4,2.1,-35.82,0.14,3.2,0.08);
       }
       for (const x of [33.2,42.8]) box('woodDark',x,2.0,-36.0,0.22,3.8,0.32);
-      box('ceilingWood',cx,4.7,cz,24.6,0.14,17.4);
-      box('woodDark',cx,4.85,cz,25.0,0.25,17.8);
-      box('tealRoof',cx,5.15,cz,26.0,0.4,18.4);
-      box('gold',cx,4.95,cz,25.05,0.06,17.85);
-      mesh('hip','tealRoof',cx,6.15,-40.0,13.0,1.6,8.0);
-      box('ceilingWood',cx,4.75,-27.25,25.0,0.16,6.0);
-      box('woodDark',cx,4.85,-24.2,25.2,1.0,0.25);
-      box('tealRoof',cx,5.05,-27.25,26.0,0.34,6.4);
-      box('gold',cx,4.9,-27.25,25.2,0.06,6.2);
-      for (const x of [31.0,45.0]) post(x,-25.2,0.2,4.2);
-      box('signBoard',cx,4.85,-24.04,9.8,1.2,0.14);
-      sign('signConference',cx,4.85,-23.94,9.4,1.14);
-      solid('woodDark',31.0,0.85,-33.5,4.6,1.05,0.8,'desk');
-      box('marble',31.0,1.42,-33.5,4.8,0.09,1.0);
-      for (let i=0;i<16;i++) box('woodLight',28.9+i*0.28,0.85,-33.08,0.12,0.88,0.04);
-      box('metalDark',31.7,1.7,-33.5,0.08,0.22,0.18);
-      box('screen',31.7,1.96,-33.5,0.65,0.4,0.06);
+      // The light well (x 31..45, z -42.5..-36.5) runs through the ceiling and the roof,
+      // lined in plaster, so daylight reaches the seating. G4: the ceiling is slatted
+      // timber; roof, lantern, entrance canopy and sign are in conferenceShell().
+      const well=[31,45,-42.5,-36.5];
+      for (const [x0,x1,z0,z1] of [[25.7,50.3,-47.2,well[2]],[25.7,50.3,well[3],-29.8],[25.7,well[0],well[2],well[3]],[well[1],50.3,well[2],well[3]]]) {
+        span('slats',x0,x1,4.7,0.14,z0,z1);
+      }
+      // Eave plate and brass reveal framed around the light well (v4.9: they were
+      // full slabs that capped the well, so it read as a dark timber ceiling).
+      // Both stop 1 cm short of the opening so their faces are not flush with the ceiling's.
+      const rim=[well[0]-0.01,well[1]+0.01,well[2]-0.01,well[3]+0.01];
+      for (const [m,y,h,ex,ez] of [['woodDark',4.85,0.25,12.5,8.9],['gold',4.95,0.06,12.525,8.925]]) {
+        const X0=cx-ex, X1=cx+ex, Z0=cz-ez, Z1=cz+ez;
+        for (const [x0,x1,z0,z1] of [[X0,X1,Z0,rim[2]],[X0,X1,rim[3],Z1],[X0,rim[0],rim[2],rim[3]],[rim[1],X1,rim[2],rim[3]]]) span(m,x0,x1,y,h,z0,z1);
+      }
+      conferenceShell(cx,cz);
+      // Foyer: welcome desk (fluted front, marble top at 1.465 m), lounge corner with
+      // armchairs, a side table and a refreshment console on the partition.
+      furn(['counter',4.6,0.8,1.195],31.0,0.27,-33.5,180);
+      block(31.0,-33.5,4.6,0.8,'desk');
+      box('metalDark',31.7,1.575,-33.6,0.08,0.22,0.18);
+      box('screen',31.7,1.84,-33.6,0.65,0.4,0.06);
+      furn('orchid',29.4,1.465,-33.4);
+      furn('confChair',31.0,0.27,-34.4,180,{mats:{shell:'leather'}});
       sign('artHaven',26.28,2.5,-33.5,2.0,2.5,90);
-      box('rug',45.0,0.275,-33.0,4.0,0.02,3.0);
-      chair(43.5,0.27,-32.8,180,'fabricTeal','metalDark');
-      chair(46.5,0.27,-32.8,180,'fabricTeal','metalDark');
-      table(45.0,0.27,-33.6,0.85,0.7,'marble');
-      solid('woodDark',38,0.55,-45.4,14.0,0.6,3.2,'stage');
-      box('woodLight',38,0.89,-45.4,14.2,0.07,3.3);
-      box('gold',38,0.55,-43.78,14.2,0.05,0.06);
+      box('rugTeal',45.0,0.275,-33.0,4.0,0.02,3.0);
+      for (const x of [43.6,46.4]) {
+        furn('armchair',x,0.27,-33.0,180,{mats:{upholstery:'fabricTeal',pillow:'fabricGold'}});
+        block(x,-33.0,0.85,0.85,'chair');
+      }
+      furn(['cafeTable',0.3,0.55],45.0,0.27,-33.1);
+      block(45.0,-33.1,0.6,0.6,'table');
+      furn(['desk',1.6,0.45],46.3,0.27,-35.52,180);
+      block(46.3,-35.52,1.6,0.45,'cabinet');
+      furn('vase',45.75,1.03,-35.55);
+      furn('coffeeMachine',46.6,1.03,-35.5,180);
+      // Stage (2.6 m deep): boarded top, a light strip under the nosing, side steps.
+      solid('woodDark',38,0.55,-45.7,14.0,0.6,2.6,'stage');
+      box('deckWood',38,0.89,-45.7,14.2,0.07,2.7);
+      box('gold',38,0.87,-44.34,14.2,0.03,0.04);
+      box('lampCool',38,0.8,-44.36,13.9,0.025,0.02);
+      for (const [x,top] of [[45.25,0.71],[45.65,0.49]]) box('deckWood',x,(top+0.27)/2,-45.7,0.4,top-0.27,1.0);
+      block(45.45,-45.7,0.8,1.0,'step');
       box('signBoard',38,3.15,-46.9,10.6,4.6,0.1);
       sign('signPresentation',38,3.15,-46.82,10.1,4.35);
-      solid('woodDark',32.8,0.9,-44.8,0.7,1.3,0.5,'lectern');
-      box('gold',32.8,1.58,-44.8,0.85,0.07,0.6);
-      box('screen',32.8,1.72,-44.6,0.4,0.24,0.04);
-      for (const z of [-38.2,-40.0,-41.8,-43.6]) {
+      furn('lectern',32.8,0.925,-45.35,180);
+      block(32.8,-45.35,0.7,0.6,'lectern');
+      // 32 seats in four rows of training desks (rows moved 0.5 m back to clear the
+      // stage), each place with a notepad, pen and water glass.
+      for (const z of [-37.7,-39.5,-41.3,-43.1]) {
         for (let i=0;i<8;i++) chair(30.5+i*2.14,0.27,z,0,'fabricTeal','metalDark');
-        box('wood',38,1.0,z-0.68,15.8,0.06,0.55);
-        for (const x of [30.5,35.3,40.7,45.5]) box('metalDark',x,0.62,z-0.68,0.07,0.7,0.07);
+        furn(['confDesk',15.8,0.55],38,0.27,z-0.68);
+        furn(['confSettings',8,2.14],38,1.03,z-0.68);
         block(38,z-0.35,16.2,1.35,'desk');
       }
-      for (const x of [32.0,38.0,44.0]) cyl('lamp',x,1.12,-40.5,0.1,0.18);
       for (const x of [27.5,48.5]) for (const z of [-31.5,-26.6]) planter(x,z);
-      for (const z of [-33.0,-41.5]) box('lampCool',38,4.58,z,12,0.08,0.65);
+      // Light strips either side of the light well.
+      for (const z of [-33.0,-44.8]) box('lampCool',38,4.58,z,12,0.08,0.65);
       infoBoard('conference',42.8,0.06,-23.0,0);
-      flowerStrip(29.5,-22.8,5,0,0.65);
-      flowerStrip(46.5,-22.8,5,0,0.65);
+      flowerStrip(29.5,-22.8,5,0,0.65,0.052);
+      flowerStrip(46.5,-22.8,5,0,0.65,0.052);
       light(cx,3.6,-38.5,28,'#ffe6bd');
+    }
+    /*
+     * Stage G5: the Fitness & Wellness Centre as a contemporary tropical wellness
+     * pavilion (from fitness()).
+     *  - Roof: one mono-pitch standing-seam plane (shed()), 8.5 degrees, rising towards
+     *    the wellness garden from 4.7 m at the rear eave to 7.2 m at its front edge,
+     *    3.2 m beyond the glazing, with a metal fascia. Under it: a timber soffit lining
+     *    inside and out, exposed rafters on the old pergola's 2.2 m rhythm, a glulam
+     *    edge beam on twin timber posts (the two existing post colliders), and raking
+     *    struts from the front piers.
+     *  - Clerestory: glazing and a ventilation louvre band over the front wall, side
+     *    clerestories rising with the roof under a raked head beam.
+     *  - Elevations: stone pier bays on all four faces (L-shaped at the corners), with
+     *    vertical timber fins between them, rising to the roof on the sides.
+     *  - Yoga veranda: the west wall's two front bays open over the studio floor behind
+     *    a stone sill, a glass balustrade and a timber rail (the wall's collider stays
+     *    exactly as before), under a suspended slatted timber canopy.
+     * No new walking colliders: outside, everything new stays within ~0.12 m of the
+     * existing wall colliders, inside a post's collider, or above 2.6 m clear.
+     */
+    function fitnessShell(cx,cz) {
+      const P=8.5, tp=Math.tan(P*rad), zR=-43.4, zF=-26.6, zm=(zR+zF)/2, xW=-48.4, xE=-23.9;
+      const U=z=>4.9+(z+42.1)*tp;             // roof underside (4.9 m over the rear wall)
+      shed({x:(xW+xE)/2,z:zm,w:xE-xW,d:zF-zR,low:U(zR),pitch:P,thickness:0.25,mat:'seamRoof',soffit:'ceilingWood',
+        fascia:{mat:'metalDark',h:0.34,shape:'box'}});
+      // Rafters (in the roof's indexed volume) from the rear eave to the edge beam, and
+      // a wall plate on the rear wall's clerestory.
+      for (let i=0;i<10;i++) {
+        const x=-46.0+i*2.2;
+        beam('woodDark',[x,U(-43.2)-0.17,-43.2],[x,U(-27.05)-0.17,-27.05],0.14,0.28,'trim',false);
+      }
+      box('woodDark',cx,(4.58+U(-42.1))/2,-42.1,22.6,U(-42.1)-4.58,0.34);
+      // Front: glulam edge beam on twin timber posts (stone plinths, metal plates and
+      // spacers), raking struts from the front piers, soffit downlights between rafters.
+      box('woodDark',cx,U(-26.9)-0.25,-26.9,24.0,0.5,0.3);
+      for (const px of [-46.8,-25.2]) {
+        block(px,-26.8,0.65,0.65,'column');
+        box('stone',px,0.45,-26.8,0.62,0.9,0.62);
+        box('metalDark',px,0.93,-26.8,0.5,0.06,0.5);
+        const top=U(-26.9)-0.5;
+        for (const dx of [-0.13,0.13]) box('woodLight',px+dx,(0.96+top)/2,-26.8,0.14,top-0.96,0.2);
+        for (const y of [2.6,4.6]) box('metalDark',px,y,-26.8,0.42,0.12,0.16);
+        box('metalDark',px,top-0.03,-26.8,0.5,0.06,0.34);
+      }
+      for (const x of [-43.05,-39.35,-32.55,-28.95]) beam('woodDark',[x,4.5,-29.5],[x,U(-26.98)-0.45,-26.98],0.18,0.2);
+      for (const x of [-42.7,-38.3,-33.9,-29.5]) downlight(x,U(-28.3)-0.03,-28.3,0.052,3.4,-28.3,-P,0.9);
+      // Front clerestory over the band: wall plate, glass, a louvred ventilation band to
+      // the soffit, and timber fins outside.
+      const yH=U(-29.8)-0.03;
+      box('woodDark',cx,4.625,-29.8,22.2,0.15,0.34);
+      box('glass',cx,5.325,-29.8,22.2,1.25,0.06);
+      screen('wood',[-47.0,-29.8],[-25.0,-29.8],5.98,yH,{type:'louvres',tilt:40,spacing:0.13,size:[0.12,0.02],
+        frame:{mat:'woodDark',size:[0.05,0.06]},index:'members'});
+      for (let i=0;i<=36;i++) box('woodLight',-46.8+i*0.6,(4.7+yH)/2,-29.55,0.06,yH-4.7,0.24);
+      // Side clerestories rising with the roof (glass stepped per bay, behind a raked
+      // head beam), on the 4.15 m wall tops.
+      for (const s of sides) {
+        const x=cx+s*11.1;
+        for (let j=0;j<6;j++) {
+          const za=-41.95+j*2.0, top=U(za)-0.02;
+          box('glass',x,(4.15+top)/2,za+1.0,0.06,top-4.15,1.96);
+        }
+        for (let j=0;j<=6;j++) { const z=-41.95+j*2.0; box('metalDark',x,(4.15+U(z)-0.3)/2,z,0.1,U(z)-0.3-4.15,0.05); }
+        beam('woodDark',[x,U(-42.25)-0.2,-42.25],[x,U(-29.65)-0.2,-29.65],0.36,0.4,'trim',false);
+        box('metalDark',x,4.17,cz,0.34,0.05,11.9);
+      }
+      // Stone piers. Sides and rear: 0.35 m proud of the cladding to 4.15 m; front: on
+      // the glazing line to the band (4.55 m); L-shaped at the corners.
+      const pier=(x,z,w,d,top)=>{ box('stone',x,(0.1+top)/2,z,w,top-0.1,d); box('stoneDark',x,top+0.04,z,w+0.04,0.08,d+0.04); };
+      for (const s of sides) {
+        for (const z of [-38.0,-34.0]) pier(cx+s*11.425,z,0.35,0.6,4.15);
+        pier(cx+s*11.425,-41.825,0.35,0.85,4.15);                  // rear corner, side arm
+        pier(cx+s*11.0,-42.425,1.2,0.35,4.15);                     // rear corner, rear arm
+        pier(cx+s*11.425,-30.06,0.35,1.08,4.55);                   // front corner, side arm
+        pier(cx+s*10.825,-29.8,0.85,0.56,4.55);                    // front corner, front arm
+      }
+      for (const x of [-41.5,-36.0,-30.5]) pier(x,-42.425,0.6,0.35,4.15);
+      for (const [x,w] of [[-43.05,0.7],[-39.35,0.7],[-32.55,0.7],[-28.95,0.7]]) pier(x,-29.8,w,0.56,4.55);
+      // Timber fins between the piers: on the sides from the stone base up to the roof
+      // (above the head beam in the veranda's open bays), on the rear to the wall top.
+      for (const s of sides) for (const [z0,z1] of [[-41.4,-38.3],[-37.7,-34.3],[-33.7,-30.6]]) {
+        const n=Math.round((z1-z0)/0.45), open=s<0 && z0>-38;
+        for (let k=0;k<n;k++) {
+          const z=z0+(k+0.5)*(z1-z0)/n, y0=open ? 4.15 : 0.82, y1=U(z)-0.05;
+          box('woodLight',cx+s*11.43,(y0+y1)/2,z,0.2,y1-y0,0.06);
+        }
+      }
+      for (const [x0,x1] of [[-46.4,-41.8],[-41.2,-36.3],[-35.7,-30.8],[-30.2,-25.6]]) {
+        const n=Math.round((x1-x0)/0.45);
+        for (let k=0;k<n;k++) box('woodLight',x0+(k+0.5)*(x1-x0)/n,2.485,-42.43,0.06,3.33,0.2);
+      }
+      // Yoga veranda (west, z -37.7..-34.3 and -33.7..-30.6): stone sill, glass
+      // balustrade and timber rail on the wall line, a head beam under the clerestory,
+      // and a slatted canopy hung from the roof over the studio floor.
+      const xv=cx-11.1;
+      for (const [z0,z1] of [[-37.7,-34.3],[-33.7,-30.6]]) {
+        const zc=(z0+z1)/2, L=z1-z0;
+        box('stone',xv,0.485,zc,0.3,0.67,L);
+        box('glassRail',xv,0.97,zc,0.02,0.3,L);
+        box('woodLight',xv,1.15,zc,0.12,0.06,L+0.02);
+        box('woodDark',xv,4.025,zc,0.34,0.25,L);
+      }
+      box('slats',-44.975,3.62,-34.15,3.75,0.04,7.0);
+      for (const x of [-46.6,-43.35]) for (const z of [-37.4,-30.9]) box('metalDark',x,(3.64+U(z))/2,z,0.025,U(z)-3.64,0.025);
+      // Hall: the light strips hang on rods from the raked ceiling.
+      for (const z of [-34.0,-39.5]) for (const x of [-42.6,-36.0,-29.4]) box('metalDark',x,(4.66+U(z))/2,z,0.02,U(z)-4.66,0.02);
     }
     function fitness() {
       const cx=-36, cz=-36.0;
@@ -733,89 +2523,97 @@
       box('gymWall',cx,1.75,-41.93,21.6,2.6,0.05);
       box('woodLight',cx,0.255,-31.4,21.6,0.04,3.4);
       solid('plaster',cx,2.15,-42.1,22.2,4.0,0.3,'wall');
-      for (const s of sides) solid('plaster',cx+s*11.1,2.15,cz,0.3,4.0,11.9,'wall');
+      // G5: the west wall opens in two bays onto the yoga veranda (fitnessShell());
+      // its collider is unchanged.
+      solid('plaster',cx+11.1,2.15,cz,0.3,4.0,11.9,'wall');
+      block(cx-11.1,cz,0.3,11.9,'wall');
+      // The piers between and beside the openings are stone right through.
+      box('plaster',cx-11.1,2.15,-39.825,0.3,4.0,4.25);
+      for (const [z0,z1] of [[-34.3,-33.7],[-30.6,-29.95]]) box('stone',cx-11.1,2.15,(z0+z1)/2,0.3,4.0,z1-z0);
+      // Outside, the side and rear walls are clad in vertical timber battens above a
+      // stone plinth, matching the slatted screens elsewhere in the resort.
+      for (const s of sides) {
+        box('stone',cx+s*11.31,0.46,cz,0.12,0.72,12.1);
+        if (s>0) box('slats',cx+s*11.29,2.46,cz,0.08,3.28,11.9);
+        else box('slats',cx+s*11.29,2.46,-39.875,0.08,3.28,4.35);
+        block(cx+s*11.25,cz,0.5,12.1,'wall');
+      }
+      box('stone',cx,0.46,-42.31,22.5,0.72,0.12);
+      box('slats',cx,2.46,-42.29,22.2,3.28,0.08);
+      block(cx,-42.25,22.6,0.5,'wall');
       for (const [x,w] of [[-43.05,8.1],[-28.95,8.1]]) {
         solid('stone',x,0.55,-29.8,w,0.9,0.34,'wall');
         box('glass',x,2.3,-29.8,w-0.25,2.8,0.08);
-        for (let i=0;i<5;i++) box('woodDark',x-w/2+0.7+i*(w-1.4)/4,2.3,-29.8,0.1,2.85,0.16);
+        // G5: mullions 0, 2 and 4 give way to the stone piers (fitnessShell()).
+        for (const i of [1,3]) box('woodDark',x-w/2+0.7+i*(w-1.4)/4,2.3,-29.8,0.1,2.85,0.16);
       }
       box('plaster',cx,4.05,-29.8,22.2,1.0,0.32);
-      box('signBoard',cx,4.0,-29.6,9.0,1.0,0.12);
-      sign('signFitness',cx,4.0,-29.52,8.6,0.94);
-      box('ceilingWood',cx,4.65,cz,22.8,0.14,13.0);
-      box('woodDark',cx,4.8,cz,23.2,0.24,13.4);
-      box('gold',cx,4.9,cz,23.25,0.06,13.45);
-      mesh('hip','tealRoof',cx,6.1,cz,25.0,2.6,15.2);
-      for (let i=0;i<10;i++) box('woodLight',-46.0+i*2.2,4.55,-27.9,0.16,0.14,3.2);
-      for (const x of [-46.8,-25.2]) post(x,-26.8,0.2,4.0);
+      // Clerestory glazing above the back wall, under the roof's wall plate (G5: the
+      // side clerestories rise with the roof, in fitnessShell()).
+      box('glass',cx,4.365,-42.1,22.2,0.43,0.06);
+      for (let i=0;i<=12;i++) box('metalDark',-47.1+i*1.85,4.365,-42.1,0.05,0.43,0.1);
+      box('metalDark',cx,4.17,-42.1,22.2,0.05,0.34);
+      // Fascia sign at the artwork's true 5.12:1 proportion (was stretched to 9.1:1).
+      box('signBoard',cx,4.0,-29.6,5.3,1.04,0.12);
+      signFrame(cx,4.0,-29.6,5.3,1.04,0.12);
+      sign('signFitness',cx,4.0,-29.52,5.0,0.98);
+      // G5: the flat ceiling, hipped roof, front pergola and its posts give way to the
+      // mono-pitch roof, its raked soffit and the front overhang (fitnessShell()).
+      fitnessShell(cx,cz);
       box('metalLight',-25.12,2.2,-36.0,0.05,2.6,8.0);
-      box('glass',-25.06,2.2,-36.0,0.03,2.5,7.9);
-      for (const y of [0.9,3.5]) box('gold',-25.05,y,-36.0,0.08,0.06,8.1);
-      solid('woodDark',-30.0,0.85,-32.4,4.2,1.05,0.8,'desk');
-      box('marble',-30.0,1.42,-32.4,4.4,0.08,1.0);
-      for (let i=0;i<14;i++) box('woodLight',-31.8+i*0.28,0.85,-31.98,0.12,0.88,0.04);
-      box('metalDark',-29.5,1.7,-32.4,0.08,0.22,0.18);
-      box('screen',-29.5,1.96,-32.4,0.65,0.4,0.06);
-      box('towel',-28.3,1.55,-32.4,0.45,0.22,0.38);
-      cyl('metalLight',-32.5,0.85,-32.5,0.2,1.1);
+      // Full-height mirror wall, mounted on the room side of its backing panel.
+      box('mirror',-25.16,2.2,-36.0,0.03,2.5,7.9);
+      for (const y of [0.9,3.5]) box('gold',-25.16,y,-36.0,0.06,0.06,8.1);
+      // Welcome desk (fluted front, marble top at 1.46 m) with towels, an orchid and a
+      // chilled-water dispenser.
+      furn(['counter',4.2,0.8,1.19],-30.0,0.27,-32.4,180);
+      block(-30.0,-32.4,4.2,0.8,'desk');
+      box('metalDark',-29.5,1.57,-32.5,0.08,0.22,0.18);
+      box('screen',-29.5,1.83,-32.5,0.65,0.4,0.06);
+      for (let i=0;i<3;i++) box(i%2?'towelTeal':'towel',-28.3,1.49+i*0.06,-32.4,0.42,0.055,0.34);
+      furn('orchid',-31.6,1.46,-32.35);
+      cyl('chrome',-32.6,0.82,-32.55,0.17,1.1);
+      cyl('crystal',-32.6,1.57,-32.55,0.14,0.4);
+      // Cardio: four treadmills along the back wall, three indoor cycles.
       for (const x of [-45.2,-42.8,-40.4,-38.0]) {
-        const z=-40.0;
-        box('gymPad',x,0.38,z,0.78,0.14,1.85);
-        for (const s of sides) box('gymFrame',x+s*0.36,0.48,z,0.06,0.12,1.85);
-        box('gymAccent',x,0.48,z+0.78,0.78,0.22,0.45);
-        for (const s of sides) box('gymFrame',x+s*0.32,1.0,z+0.7,0.07,1.0,0.07);
-        box('screen',x,1.42,z+0.75,0.66,0.36,0.06);
-        box('metalLight',x,1.12,z+0.62,0.78,0.05,0.06);
-        block(x,z,1.0,2.1,'treadmill');
+        furn('treadmill',x,0.27,-40.0);
+        block(x,-40.0,1.0,2.1,'treadmill');
       }
       for (const x of [-33.5,-30.8,-28.1]) {
-        const z=-36.5;
-        box('gymFrame',x,0.3,z+0.45,0.55,0.08,0.1);
-        box('gymFrame',x,0.3,z-0.45,0.55,0.08,0.1);
-        box('gymFrame',x,0.34,z,0.1,0.1,1.0);
-        mesh('column','gymAccent',x,0.6,z+0.42,0.24,0.1,0.24,0,0,90);
-        box('gymFrame',x,0.85,z+0.42,0.08,0.95,0.08);
-        box('gymFrame',x,1.3,z+0.38,0.55,0.06,0.08);
-        for (const s of sides) box('gymPad',x+s*0.24,1.28,z+0.38,0.08,0.12,0.1);
-        box('gymFrame',x,0.72,z-0.35,0.07,0.7,0.07);
-        box('gymPad',x,1.08,z-0.35,0.2,0.07,0.36);
-        mesh('column','gold',x,0.42,z-0.05,0.03,0.48,0.03,0,0,90);
-        for (const s of sides) box('black',x+s*0.24,0.46,z-0.05,0.16,0.04,0.12);
-        block(x,z,0.72,1.3,'bike');
+        furn('spinBike',x,0.27,-36.5);
+        block(x,-36.5,0.72,1.3,'bike');
       }
-      for (const y of [0.62,1.05]) {
-        box('gymFrame',-26.0,y,-39.0,0.55,0.07,3.2);
-        for (const z of [-40.4,-39.3,-38.2,-37.6]) {
-          mesh('column','gymFrame',-26.0,y+0.12,z,0.028,0.44,0.028,0,0,90);
-          for (const s of sides) mesh('column','black',-26.0+s*0.2,y+0.12,z,0.1,0.08,0.1,0,0,90);
-        }
-      }
-      for (const z of [-40.5,-37.5]) box('gymFrame',-26.0,0.8,z,0.08,1.2,0.08);
+      // Strength: two-tier dumbbell rack and a bench press with a loaded bar.
+      furn(['dumbbellRack',3.0],-26.0,0.27,-39.0);
       block(-26.0,-39.0,0.8,3.4,'rack');
-      box('gymPad',-31.5,0.62,-39.8,0.36,0.1,1.6);
-      for (const z of [-40.5,-39.1]) box('gymFrame',-31.5,0.45,z,0.3,0.42,0.08);
-      for (const z of [-40.7,-38.9]) box('gymFrame',-31.5,1.05,z,0.08,1.2,0.08);
-      mesh('column','metalLight',-31.5,1.4,-40.6,0.028,2.2,0.028,0,0,90);
-      for (const x of [-32.4,-32.2,-30.8,-30.6]) mesh('column','black',x,1.4,-40.6,0.24,0.07,0.24,0,0,90);
+      furn('benchPress',-31.5,0.27,-39.8);
       block(-31.5,-39.8,2.4,1.8,'bench');
+      // Wellness: two yoga mats, and a corner of rolled mats, balls, rollers,
+      // kettlebells and towels against the west wall.
+      // v4.9: a pale timber studio floor under the stretching area, and a potted palm.
+      box('studioFloor',-44.78,0.275,-34.4,4.35,0.006,6.0);
+      planter(-46.35,-31.0,0.27);
       for (const x of [-44.0,-45.2]) box('fabricTeal',x,0.285,-33.2,0.78,0.02,2.0);
+      furn('wellness',-46.35,0.27,-36.1,-90);
+      block(-46.35,-35.87,0.75,2.8,'wellness');
       cyl('stone',-40.0,0.3,-26.2,1.25,0.55);
       cyl('waterSmall',-40.0,0.605,-26.2,1.18,0.04);
       mesh('ring','stoneDark',-40.0,0.62,-26.2,1.28,1,1.28);
       block(-40.0,-26.2,2.6,2.6,'basin');
-      solid('woodLight',-43.8,0.45,-23.8,0.55,0.1,1.85,'bench');
-      for (const s of sides) box('metalDark',-43.8,0.23,-23.8+s*0.72,0.45,0.46,0.08);
+      furn(['parkBench',1.85],-43.8,0.02,-23.8,-90);
+      block(-43.8,-23.8,0.6,1.85,'bench');
       for (const [x,z] of [[-41.8,-23.6],[-38.5,-23.6],[-45.5,-27.8]]) planter(x,z);
-      flowerStrip(-43.5,-23.2,4,0,0.65);
-      flowerStrip(-28.5,-23.2,4,0,0.65);
-      for (const z of [-34.0,-39.5]) box('lampCool',cx,4.62,z,14,0.08,0.7);
+      flowerStrip(-43.5,-23.2,4,0,0.65,0.053);
+      flowerStrip(-28.5,-23.2,4,0,0.65,0.053);
+      for (const z of [-34.0,-39.5]) box('lampCool',cx,4.618,z,14,0.08,0.7);   // G5: on rods from the raked ceiling
       infoBoard('fitness',-28.5,0.06,-27.8,0);
       for (const [x,z,size] of [[-48.8,-28.2,0.85],[-23.0,-28.5,0.85],[-48.8,-43.5,0.9],[-23.5,-43.5,0.9]]) {
         model('palm',x,0,z,Math.round(x+z),size);
         block(x,z,0.55,0.55,'palm');
         foliage(x+0.3,z,0.72*size);
       }
-      light(-34,3.4,-35,26,'#eaf4ff');
+      // Stage E: centred on the hall (was x -34), so the west wellness side is not left dim.
+      light(cx,3.4,-35,26,'#fff2e0');
     }
     function markers() {
       for(const f of R.facilityList()) {
@@ -853,21 +2651,215 @@
       light(0,3.6,50,16);
       light(-15.6,3.6,-13,14);
       light(-15.6,3.6,-41,14);
+      // Stage G8 wayfinding on the junction lamps: [artwork, dx, dz, level], pointing
+      // along the route that leaves the junction for each facility (-z runs into the
+      // resort, away from the arrival plaza).
+      fingerpost(13.6,43,[['signPool',0.8,-0.6,0],['signConference',0.8,-0.6,1]]);      // plaza: east side path
+      fingerpost(-13.6,43,[['signDining',-0.8,-0.6,0],['signVillas',-0.8,-0.6,1]]);     // plaza: west side path
+      fingerpost(10.2,11.9,[['signPool',1,0,0],['signConference',1,0,1],['signGarden',-1,0,0]]);   // promenade, east
+      fingerpost(-15.4,11.8,[['signDining',-1,0,0],['signVillas',0,-1,0],['signFitness',0,-1,1]]); // promenade, west
+      fingerpost(-2.5,6,[['signGarden',0,-1,0],['signPool',1,0,1]]);                     // central garden path
+      fingerpost(35.6,-9.5,[['signConference',0,-1,0],['signPool',0,1,0]]);              // conference walk
+      fingerpost(-15.5,-20,[['signFitness',-0.6,-0.8,0],['signVillas',0,-1,1]]);         // villa walk
+      pathEdges();
     }
-    grounds(); reception(); garden(); pool(); dining(); villas(); conference(); fitness(); landscape(); streets(); markers();
+    /*
+     * Stage G8: low dark-stone kerbs (8 cm wide, 8.5 cm high) just outside the long edges
+     * of the main paths, broken at every junction, lamp and doorway. Under 0.4 m, narrower
+     * than 0.4 m and not a paving finish, so the index adds no floor or obstacle.
+     */
+    function pathEdges() {
+      const kx=(x,z0,z1)=>box('stoneDark',x,0.0425,(z0+z1)/2,0.08,0.085,z1-z0);
+      const kz=(z,x0,x1)=>box('stoneDark',(x0+x1)/2,0.0425,z,x1-x0,0.085,0.08);
+      kx(-1.84,-7.6,12.36); kx(1.84,-7.6,3.11); kx(1.84,5.89,12.36);         // central path (x +-1.8)
+      kx(-1.84,-30.4,-20.6); kx(1.84,-30.4,-20.6);                            // to the pergola
+      kz(12.36,-15.86,-1.88); kz(12.36,1.88,15.5);                            // promenade, north edge
+      for (const s of sides) kx(s*15.86,14.0,38.36);                          // side paths, inner edges
+      kx(19.14,17.89,40.0); kx(-19.14,16.14,40.0);                            // side paths, outer edges
+      kx(-15.86,-53.36,12.36); kx(-18.94,-53.36,-26.94); kx(-18.94,-23.66,11.86);   // villa walk
+      kx(35.96,-21.2,-4.55); kx(40.04,-21.2,-4.55);                           // conference walk
+      kz(-26.94,-25.0,-18.94); kz(-23.66,-25.0,-18.94);                       // fitness walk
+    }
+    for (const [name,build] of Object.entries({grounds,reception,garden,pool,dining,villas,conference,fitness,landscape,streets,markers})) {
+      zone = name;
+      build();
+    }
+    if (extend) {
+      zone = 'sandbox';
+      extend({...kit, box, roof, post, solid, block, mesh});
+    }
     for(let i=0;i<3;i++) attrs.push(group(`${point(0,70+i*10,-125+i*90)} cloud-drift="phase: ${i*100+35}"`,
       part('cloud','plane; width: 90; height: 42',0,0,0,'rotation="-90 0 0"')));
-    return {batches, markup:attrs.join(''), walkable, poles};
+    return {batches, furniture, markup:attrs.join(''), walkable, poles};
+  }
+
+  // Unit-space roof shell for builders.roof(): flat-shaded faces (soffit, eave fascia,
+  // slopes, flat top, optional light-well walls) with outward normals. Instance scale
+  // (w, h, d) maps it onto the footprint, so the faces are built in that ratio.
+  function roofGeometry({w,d,h,s,e,skirt,hole,open=null,top=true}) {
+    const hx=Math.max(0,w/2-s), hz=Math.max(0,d/2-s);
+    const yb=skirt-h/2, ye=skirt+e-h/2, yt=h/2;
+    const pos=[], nrm=[], uvs=[];
+    const P=(x,y,z)=>[x/w,y/h,z/d];
+    function tri(a,b,c,inward=null) {
+      const u=[b[0]-a[0],b[1]-a[1],b[2]-a[2]], v=[c[0]-a[0],c[1]-a[1],c[2]-a[2]];
+      let n=[u[1]*v[2]-u[2]*v[1],u[2]*v[0]-u[0]*v[2],u[0]*v[1]-u[1]*v[0]];
+      const len=Math.hypot(...n);
+      if (len<1e-9) return;
+      n=n.map(k=>k/len);
+      // Outward = away from the shell's centre line (or towards it for light-well walls).
+      const f=[(a[0]+b[0]+c[0])/3,(a[1]+b[1]+c[1])/3,(a[2]+b[2]+c[2])/3];
+      const ref=inward ? [inward[0]-f[0],0,inward[2]-f[2]] : [f[0],f[1]-(yb+yt)/2/h,f[2]];
+      if (n[0]*ref[0]+n[1]*ref[1]+n[2]*ref[2]<0) { n=n.map(k=>-k); [b,c]=[c,b]; }
+      for (const p of [a,b,c]) { pos.push(...p); nrm.push(...n); uvs.push(p[0]+.5,p[2]+.5); }
+    }
+    const quad=(a,b,c,d,inward)=>{ tri(a,b,c,inward); tri(a,c,d,inward); };
+    const B=[[-w/2,-d/2],[w/2,-d/2],[w/2,d/2],[-w/2,d/2]], Q=[[-hx,-hz],[hx,-hz],[hx,hz],[-hx,hz]];
+    // Horizontal face (soffit or top) over rectangle R, minus the light well (or,
+    // for the soffit only, minus the `open` room under a raked ceiling).
+    function flat(R,y,cut=hole) {
+      if (!cut) return quad(...R.map(([x,z])=>P(x,y,z)));
+      const [x0,x1,z0,z1]=cut, [ax,az]=R[0], [bx,bz]=R[2];
+      for (const [p0,p1,q0,q1] of [[ax,bx,az,z0],[ax,bx,z1,bz],[ax,x0,z0,z1],[x1,bx,z0,z1]]) {
+        quad(P(p0,y,q0),P(p1,y,q0),P(p1,y,q1),P(p0,y,q1));
+      }
+    }
+    flat(B,yb,hole||open);
+    for (let i=0;i<4;i++) {
+      const [a,b]=[B[i],B[(i+1)%4]], [qa,qb]=[Q[i],Q[(i+1)%4]];
+      quad(P(a[0],yb,a[1]),P(b[0],yb,b[1]),P(b[0],ye,b[1]),P(a[0],ye,a[1]));
+      quad(P(a[0],ye,a[1]),P(b[0],ye,b[1]),P(qb[0],yt,qb[1]),P(qa[0],yt,qa[1]));
+    }
+    if (hx>1e-3 && hz>1e-3 && top) flat(Q,yt);
+    if (hole) {
+      const [x0,x1,z0,z1]=hole, c=[(x0+x1)/2/w,0,(z0+z1)/2/d];
+      const W=[[x0,z0],[x1,z0],[x1,z1],[x0,z1]];
+      for (let i=0;i<4;i++) {
+        const [a,b]=[W[i],W[(i+1)%4]];
+        quad(P(a[0],yb,a[1]),P(b[0],yb,b[1]),P(b[0],yt,b[1]),P(a[0],yt,a[1]),c);
+      }
+    }
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('normal',new T.Float32BufferAttribute(nrm,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(uvs,2));
+    return g;
+  }
+  // Per-vertex flag read by the world-space texture shader (js/materials.js):
+  // 1 = cylinder side whose u coordinate wraps around the circumference.
+  // aoExt (zero here) is the per-part extent that merged furniture supplies instead.
+  function wrapFlag(g,value) {
+    const n=g.attributes.position.count;
+    g.setAttribute('aoWrap',new T.Float32BufferAttribute(new Float32Array(n).fill(value),1));
+    g.setAttribute('aoExt',new T.Float32BufferAttribute(new Float32Array(n*3),3));
+    return g;
+  }
+  // v4.9 planting. Lobed broadleaf shrub in unit space, centred like the old unit
+  // sphere so existing positions and radii still apply: a main dome plus `lobes`
+  // smaller domes around it, each a low-poly sphere pushed in and out by a smooth
+  // field of the vertex position (seam vertices move identically, so it stays
+  // closed). UVs scale with each lobe's size, keeping the leaf texture's scale even.
+  // Stage E: triangles that can never be seen are dropped after the normals are
+  // computed (so the visible shading is unchanged): those wholly below `ground` (the
+  // bed level in unit space, where border() seats the shape) and those wholly inside
+  // another dome's solid core. The core radius, 0.72 r, stays inside the dome's
+  // drawn surface everywhere: the displacement field never pulls it in by more than
+  // 18 % and a low-poly facet sags at most 8 % below the true sphere.
+  function shrubGeometry(seed,lobes,main=[10,7],seg=[8,5],ground=-0.61) {
+    let st=seed*7919+13;
+    const rnd=()=>((st=(st*16807)%2147483647)-1)/2147483646;
+    const parts=[[0,0.04,0,0.8,main]];
+    for (let i=0;i<lobes;i++) {
+      const a=(i+rnd()*0.6)/lobes*Math.PI*2, d=0.36+rnd()*0.14;
+      parts.push([Math.cos(a)*d,-0.12+rnd()*0.26,Math.sin(a)*d,0.48+rnd()*0.16,seg]);
+    }
+    const pos=[], uv=[], idx=[], owner=[];
+    parts.forEach(([ox,oy,oz,r,[ws,hs]],part)=>{
+      const g=new T.SphereGeometry(r,ws,hs), p=g.attributes.position, q=g.attributes.uv, base=pos.length/3;
+      for (let i=0;i<p.count;i++) {
+        const x=p.getX(i), y=p.getY(i), z=p.getZ(i);
+        const k=1+0.11*Math.sin(x*7.3+seed)*Math.sin(y*6.1+1.7*seed)+0.07*Math.sin(z*8.9-y*3.3+0.5*seed);
+        pos.push(ox+x*k,oy+y*k,oz+z*k);
+        uv.push(q.getX(i)*r*2,q.getY(i)*r);
+      }
+      for (const i of g.index.array) { idx.push(base+i); owner.push(part); }
+      g.dispose();
+    });
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    const below=v=>pos[v*3+1]<ground;
+    const inside=(v,[ox,oy,oz,r])=>Math.hypot(pos[v*3]-ox,pos[v*3+1]-oy,pos[v*3+2]-oz)<0.72*r;
+    const keep=[];
+    for (let f=0;f<idx.length;f+=3) {
+      const tri=[idx[f],idx[f+1],idx[f+2]];
+      const hidden=tri.every(below) || parts.some((part,j)=>j!==owner[f] && tri.every(v=>inside(v,part)));
+      if (!hidden) keep.push(...tri);
+    }
+    g.setIndex(keep);
+    return g;
+  }
+  // Five-petal blossom facing +y (unit petal radius): a shallow cup of ten
+  // triangles, rounded petal tips between notches (replaces the faceted gem).
+  function blossomGeometry() {
+    const pos=[], tip=[], notch=[];
+    for (let i=0;i<5;i++) {
+      const a=i/5*Math.PI*2, b=a+Math.PI/5;
+      tip.push([Math.sin(a),0.22,Math.cos(a)]);
+      notch.push([Math.sin(b)*0.66,0.08,Math.cos(b)*0.66]);
+    }
+    const c=[0,-0.12,0];
+    for (let i=0;i<5;i++) {
+      const prev=notch[(i+4)%5];
+      pos.push(...c,...prev,...tip[i], ...c,...tip[i],...notch[i]);
+    }
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(new Float32Array(pos.length/3*2),2));
+    g.computeVertexNormals();
+    return g;
+  }
+
+  // Stage G: unit right-triangular prism for builders' wedge() (gable and mono-pitch
+  // infill). Right angle at (-0.5, -0.5) in x/y, hypotenuse falling to +x, depth z
+  // -0.5..0.5; flat-shaded with outward normals (8 triangles). Created only when a
+  // wedge is placed.
+  function wedgeGeometry() {
+    const A=[-.5,-.5], B=[.5,-.5], C=[-.5,.5], pos=[], nrm=[];
+    const tri=(p,q,r,n)=>{ for (const v of [p,q,r]) { pos.push(...v); nrm.push(...n); } };
+    const at=([x,y],z)=>[x,y,z];
+    tri(at(A,.5),at(B,.5),at(C,.5),[0,0,1]);
+    tri(at(A,-.5),at(C,-.5),at(B,-.5),[0,0,-1]);
+    const quad=(p,q,r,s,n)=>{ tri(p,q,r,n); tri(p,r,s,n); };
+    quad(at(A,-.5),at(B,-.5),at(B,.5),at(A,.5),[0,-1,0]);                 // base
+    quad(at(A,-.5),at(A,.5),at(C,.5),at(C,-.5),[-1,0,0]);                 // vertical edge
+    quad(at(B,-.5),at(C,-.5),at(C,.5),at(B,.5),[Math.SQRT1_2,Math.SQRT1_2,0]);   // hypotenuse
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setAttribute('normal',new T.Float32BufferAttribute(nrm,3));
+    g.setAttribute('uv',new T.Float32BufferAttribute(pos.flatMap((v,i)=>i%3===2 ? [] : [v+.5]),2));
+    return g;
   }
 
   A.registerComponent('resort-architecture', {
     init() {
       const hip = new T.CylinderGeometry(0.19,Math.SQRT1_2,1,4).rotateY(Math.PI/4);
       const geometry = {
-        box:new T.BoxGeometry(), plane:new T.PlaneGeometry(), hip, bloom:new T.IcosahedronGeometry(1,0),
-        column:new T.CylinderGeometry(1,1,1,32), ball:new T.SphereGeometry(1,10,7),
-        bowl:new T.CylinderGeometry(1,0.36,1,28), ring:new T.TorusGeometry(1,0.058,8,48).rotateX(Math.PI/2)
+        box:new T.BoxGeometry(), plane:new T.PlaneGeometry(), hip, bloom:blossomGeometry(),
+        column:wrapFlag(new T.CylinderGeometry(1,1,1,32),1), ball:new T.SphereGeometry(1,10,7),
+        bowl:wrapFlag(new T.CylinderGeometry(1,0.36,1,28),1), ring:new T.TorusGeometry(1,0.058,8,48).rotateX(Math.PI/2),
+        // v4.9 planting forms (the boundary trees keep `ball`, unchanged).
+        shrubA:shrubGeometry(3,3), shrubB:shrubGeometry(11,4), shrubLow:shrubGeometry(5,2,[6,4],[6,4],-0.41)
       };
+      for (const key of ['box','plane','hip','bloom','ball','ring','shrubA','shrubB','shrubLow']) wrapFlag(geometry[key],0);
+      // Stage G kit shapes: 'trim' draws the shared unit box (it differs only in being
+      // left out of the collision index); 'wedge' is built the first time it is used.
+      geometry.trim = geometry.box;
+      const lazy = {wedge:()=>wrapFlag(wedgeGeometry(),0)};
+      const unitGeometry = shape => geometry[shape] || (lazy[shape] && (geometry[shape] = lazy[shape]()));
+      const roofs = new Map();
       const root = new T.Group();
       // Two rings of irregular ridges behind the palms, fading into the mist.
       for (let layer=0;layer<2;layer++) {
@@ -891,16 +2883,52 @@
         ridge.computeVertexNormals();
         root.add(new T.Mesh(ridge,new T.MeshLambertMaterial({color:layer?'#548292':'#315c54',side:T.DoubleSide})));
       }
-      for(const {shape,mat,matrices} of R.builders.batches.values()) {
+      // Every instanced mesh carries a per-instance colour (white unless tinted), so
+      // the tinted landscaping below compiles no extra shader variants of its own.
+      const white=n=>new T.InstancedBufferAttribute(new Float32Array(n*3).fill(1),3);
+      // Shrubs and blossoms in their several tones become one tinted batch per shape
+      // (R.materials.tint); the source batches stay as they are for the collision index.
+      const drawn=[], tinted=new Map();
+      for (const b of R.builders.batches.values()) {
+        const tint = ['shrubA','shrubB','shrubLow','bloom'].includes(b.shape) && !b.geo ? R.materials.tint(b.mat) : null;
+        if (!tint) { drawn.push(b); continue; }
+        const key=b.shape+':'+tint.material;
+        if (!tinted.has(key)) { tinted.set(key,{shape:b.shape,mat:tint.material,matrices:[],colors:[]}); drawn.push(tinted.get(key)); }
+        const t=tinted.get(key);
+        for (const m of b.matrices) { t.matrices.push(m); t.colors.push(tint.color); }
+      }
+      for(const {shape,mat,geo,spec,hidden,noShadow,matrices,colors} of drawn) {
+        if (hidden) continue;   // furniture bounds kept only for the collision index
         const material=R.materials.get(mat);
-        const batch=new T.InstancedMesh(geometry[shape],material,matrices.length);
+        if (geo && !roofs.has(geo)) roofs.set(geo,wrapFlag(roofGeometry(spec),0));
+        const batch=new T.InstancedMesh(geo ? roofs.get(geo) : unitGeometry(shape),material,matrices.length);
         matrices.forEach((m,i)=>batch.setMatrixAt(i,m));
+        batch.instanceColor=white(matrices.length);
+        if (colors) colors.forEach((c,i)=>batch.setColorAt(i,c));
         batch.receiveShadow = !material.isMeshBasicMaterial;
-        batch.castShadow = batch.receiveShadow && !material.transparent && !['field','grass','path','plaza','deck'].includes(mat);
+        // Ground surfaces, beds, groundcover and blossoms receive shadows but cast none.
+        batch.castShadow = batch.receiveShadow && !material.transparent && !['field','grass','path','plaza','deck','mulch'].includes(mat) &&
+          !['bloom','shrubLow'].includes(shape) && !noShadow;
         root.add(batch);
+      }
+      // Furniture: one merged mesh per facility and finish. It is a single-instance
+      // InstancedMesh so the world-space texture mapping applies to it as well. It
+      // receives shadows and casts them only outdoors.
+      const identity=new T.Matrix4();
+      for (const [key,{mat,outdoor,items}] of (R.builders.furniture || new Map())) {
+        const material=R.materials.get(mat);
+        const merged=new T.InstancedMesh(R.furniture.merge(items),material,1);
+        merged.setMatrixAt(0,identity);
+        merged.instanceColor=white(1);
+        merged.computeBoundingSphere();
+        merged.receiveShadow=!material.isMeshBasicMaterial;
+        merged.castShadow=merged.receiveShadow && !material.transparent && outdoor;
+        merged.name='furniture:'+key;
+        root.add(merged);
       }
       this.el.setObject3D('scenery',root);
       R.builders.batches.clear();
+      if (R.builders.furniture) R.builders.furniture.clear();
     }
   });
   R.builders = { buildWorld };

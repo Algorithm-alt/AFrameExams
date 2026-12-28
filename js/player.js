@@ -245,6 +245,8 @@
         if(node.isMesh) for(const m of [].concat(node.material)) seen.add(m);
       });
       palm.materials=[...seen].map(m=>({m,opacity:m.opacity,transparent:m.transparent,depthWrite:m.depthWrite}));
+      // A faded palm draws in one pass (no second, flipped program for its double-sided fronds).
+      for(const m of seen) m.forceSinglePass=true;
     }
     const faded=fade<.995;
     palm.fade=faded?fade:1;

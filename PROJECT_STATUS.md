@@ -1,6 +1,82 @@
 # Project Status — ALGORITHM OASIS RESORT
 
-Milestone 4 implemented and checked locally on 24 December 2026 using XAMPP Apache and headless Chrome. The intended project URL is now `http://localhost/Examination/`; rerun QA after the local web root is mapped to that path. The third-person chase camera was refined later the same day (below). Development continues; no final deployment has started. **Current build: 4.8.0** (26 December 2026); the build numbers in the sections below record the milestone each change shipped in.
+Milestone 4 implemented and checked locally on 24 December 2026 using XAMPP Apache and headless Chrome. The intended project URL is now `http://localhost/Examination/`; rerun QA after the local web root is mapped to that path. The third-person chase camera was refined later the same day (below). No release or deployment has started. **Current build: 4.9.0** (26 December 2026): complete and verified locally, and awaiting release approval. The Stage G architectural redesign (G0–G9, 27 December 2026) is also part of build 4.9.0; see "Architectural redesign" below. The build numbers in the sections below record the milestone each change shipped in.
+
+## Architectural redesign — Stage G0–G9 (27 December 2026, build 4.9.0, uncommitted)
+
+Stage G redesigned the facility architecture and arrival infrastructure in `js/builders.js` and `js/materials.js`. The camera and drone controllers, movement speeds and website stayed unchanged. The redesigned structures changed where the guest, camera and drone encounter obstacles.
+
+- **G0:** a shared geometry kit in `js/builders.js`.
+- **G1–G7:** Garden Villa (G1), Lagoon Villa (G2), The Canopy Restaurant (G3), Conference & Events Centre (G4), Fitness & Wellness Centre (G5), Grand Reception & Entrance (G6), Swimming Pool & Relaxation Area (G7).
+- **G8:** resort infrastructure and arrival: gate, lantern posts, bollards, sign frames, information boards, fingerposts and kerbs.
+- **G9:** integration review; one fix (the Garden Villa veranda rafter tails now stop behind its name board).
+- **Static walking colliders:** 307 → 314. The seven approved additions were four Garden Villa veranda post bases (G1), two Lagoon Villa stone wall blades (G2) and one wall covering The Canopy's closed kitchen wing (G3), equivalent to `block(-29, -6.475, 13.4, 5.05, 'wall')`. All 307 original colliders remain unchanged. G4–G9 added none. The camera and drone use a separate index that includes the new walls, verandas and roofs.
+- **Scene counts:** 171 instanced meshes, 6,506 rendered instances and **590 entities**. Using the same counting method, G9 measured 583 entities before Stage G. All seven additional entities were `collider-box` elements.
+- **Measured** (headless Chrome, SwiftShader, frozen clock, 214 views): at most 350 draw calls and 471,913 triangles (night aerial), 39 shader programs, 171 instanced meshes, no new textures, and the same 18 lights. Median cold load 9.74 s, against 10.38 s for build 4.9.0 before Stage G.
+- **QA:** full `node tools/qa.js` PASS; G9 regression check 14/14 (colliders, walk grid, floors, camera and drone index, signs, markers and lights identical to G8).
+- **Limitations:** the pergola's top rafters pass through the top of "THE PERGOLA" board (pre-existing; a fix would change the camera index, so it is deferred). No physical-device, real-GPU or second-browser testing has been done.
+
+## Visual polish (26 December 2026, build 4.9.0)
+
+A visual-quality pass in five stages: B materials, C furniture and interiors, D landscaping and lighting, E integration and performance, and F final verification. It does not change the layout, facilities, doors, stairs, balcony, routes, cameras, the drone, movement speeds (walk 1.9 m/s, run 4.3 m/s) or the website. The v4.8.0 tree is kept as a local backup.
+
+### Changes
+- **Materials (`js/materials.js`, `tools/generate-textures.py`):**
+  - 25 new procedural texture files in `assets/textures/`, including their normal maps (boards, slats, stone, marble, timber, roof tiles and seams, thatch straw, fabric, rattan, foliage, bark, mulch and fine grass);
+  - material families with a large-scale `macro` variation layer;
+  - world-space UVs on instanced paving and walls (an `aoWorld` uniform);
+  - an analytic sky sheen on glass and water (pool sheen 0.14).
+- **Furniture (`js/furniture.js`):** a library of merged furniture pieces fits out the Garden and Lagoon villas, the restaurant and bar, reception, the conference foyer and hall, the pool bar and the fitness and wellness centre. The larger pieces have colliders.
+- **Architecture and lighting (`js/builders.js`):**
+  - refined roofs and eaves;
+  - recessed canopy downlights at the entrances, plus warm window glow at night;
+  - the conference light well;
+  - the fitness night light centred in the hall.
+- **Landscaping:**
+  - planting beds with mulch borders;
+  - instanced, tinted shrubs and blossoms;
+  - textured boundary trees and hedges;
+  - solid planters and pots;
+  - night planting stays subdued, with no garden uplights.
+- **Integration fixes:** coplanar faces in the fitness ceiling lights, Lagoon balcony deck, light well, conference path, lantern glass, doorway jambs and Lagoon upstairs glass were each separated by a few millimetres. Colliders were not changed.
+- **Performance (`js/scene.js`, `js/materials.js`, `js/builders.js`, `js/player.js`):**
+  - on `renderstart` the render loop pauses while `renderer.compileAsync` compiles every program, after the two sky images have loaded;
+  - transparent double-sided materials and faded palms use `forceSinglePass`;
+  - every instanced batch carries a white `instanceColor`, so tinted batches share programs;
+  - world mapping is a uniform rather than a shader variant;
+  - shrub faces that are buried or hidden inside a neighbouring dome are removed after normals are computed.
+
+### Verification and performance
+These figures come from headless Chrome with software WebGL (SwiftShader) on the development machine. They are not physical-device results; frame rates were not measured.
+
+| Aerial view (0, 62, 78) | Stage C | Stage D | Final 4.9.0 |
+| --- | --- | --- | --- |
+| Draw calls | 357 | 366 | 334 |
+| Triangles | 437,382 | 480,342 | 448,456 |
+| Shader programs | not recorded | 50 | 39 |
+| Cold load (enter tour → HUD) | 13.5–19.1 s | 20.9–22.6 s | 11.4–12.1 s |
+
+- **Historical visual-polish measurement (Stages D–F):** 163 instanced meshes, 3,495 instances and 581 entities. See “Architectural redesign” above for the G9 comparison using a consistent counting method.
+- **What fixed the load time:** most of the Stage D load was the first frame compiling programs one at a time.
+  - In the final session, loads with precompilation on took 11.4–12.1 s; switched off, they took 30.0–33.6 s.
+  - Load times vary between sessions on the same machine. The earlier Stage E session measured 8.5–10.9 s.
+- **No new shaders while exploring:** after load, every capture viewpoint at 14:00, 18:00, 21:00 and 06:00, a palm fade, both villa doors, first and third person and all seven facility panels compiled no new programs (39 before and after).
+- **Tests:**
+  - `node tools/qa.js` passed;
+  - the furniture collision and reachability probe passed;
+  - the planter walk-into checks all stop the guest at 0.78 m.
+- **Visual review:** the standard, night, evening, detail and interior close-up captures were checked against the previous stage.
+
+### Limitations
+- **Night lamps:** the 15 night point lights make every lit shader large. They are pre-existing and unchanged.
+- **Shadow pass:** facility views draw 5–19% more triangles than Stage C, because the ±68 m sun shadow pass includes the shrubs.
+- **Reflections and signs:** glass and water reflect an analytic sky, not the surrounding buildings, and signs do not glow.
+- **Hidden overlaps:** a few coplanar faces remain hidden inside roofs, behind the light-well lining or against walls.
+- **Carried over:**
+  - restaurant table rows are 0.7 m apart;
+  - the conference hall has no front aisle, and its stage cannot be walked on;
+  - loungers, umbrellas and palms are the original GLB models.
+- **Not measured:** physical-device performance, and manual checks on tablets and phones.
 
 ## Drone / aerial free camera (26 December 2026, build 4.8.0)
 

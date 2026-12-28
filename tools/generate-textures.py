@@ -391,6 +391,468 @@ def tex_leaf_big():
 
 
 # ----------------------------------------------------------------------------
+# v4.9 surface set: world-space mapped materials (see js/materials.js)
+#
+# These are tiled by size in metres, not per object, so each one is drawn for a
+# known real-world tile (noted per function) and is seamless in both directions.
+# Grain, boards, thatch strands and tile courses run along the texture's u axis
+# (image x) unless noted; the shader turns u along each part's long axis.
+# Colour maps are neutral-to-light so the material presets can tint them.
+# ----------------------------------------------------------------------------
+def save_jpg(arr, name, quality=90):
+    arr = np.clip(arr, 0, 255).astype(np.uint8)
+    mode = "L" if arr.ndim == 2 else "RGB"
+    Image.fromarray(arr, mode).save(os.path.join(OUT, name), quality=quality, optimize=True, progressive=True)
+    print("  wrote", name, arr.shape[1], "x", arr.shape[0])
+
+
+def pnoise(s, fx, fy, n, seed):
+    """Periodic noise with separate maximum frequencies along x and y."""
+    yy, xx = np.mgrid[0:s, 0:s] / float(s)
+    rng = np.random.default_rng(seed)
+    out = np.zeros((s, s))
+    for _ in range(n):
+        kx = int(rng.integers(-fx, fx + 1))
+        ky = int(rng.integers(-fy, fy + 1))
+        if kx == 0 and ky == 0:
+            ky = 1
+        out += np.sin(2 * math.pi * (kx * xx + ky * yy) + rng.random() * 2 * math.pi) / math.sqrt(kx * kx + ky * ky)
+    out -= out.min()
+    return out / max(1e-9, out.max())
+
+
+def gblur(a, sigma, axes=(0, 1)):
+    """Gaussian blur that wraps around the edges (keeps textures seamless)."""
+    if sigma <= 0:
+        return a
+    r = int(math.ceil(sigma * 3))
+    k = np.exp(-0.5 * (np.arange(-r, r + 1) / sigma) ** 2)
+    k /= k.sum()
+    for axis in axes:
+        a = sum(w * np.roll(a, i, axis) for i, w in zip(range(-r, r + 1), k))
+    return a
+
+
+def streaks(s, length, seed):
+    """Fibres along x: random noise averaged over `length` pixels, wrapping."""
+    r = np.random.default_rng(seed).random((s, s))
+    c = np.cumsum(np.concatenate([r, r[:, :length]], 1), 1)
+    out = (c[:, length:] - c[:, :-length]) / length
+    out = gblur(out, 0.6, axes=(0,))
+    return (out - out.mean()) / (out.std() + 1e-9)
+
+
+def normal_map(h, strength):
+    """Tangent-space normal map (OpenGL convention, +v = up the image)."""
+    dx = (np.roll(h, -1, 1) - np.roll(h, 1, 1)) * 0.5 * strength
+    dy = (np.roll(h, -1, 0) - np.roll(h, 1, 0)) * 0.5 * strength
+    nx, ny, nz = -dx, dy, np.ones_like(h)
+    ln = np.sqrt(nx * nx + ny * ny + nz * nz)
+    return np.stack([(nx / ln * 0.5 + 0.5) * 255, (ny / ln * 0.5 + 0.5) * 255, (nz / ln * 0.5 + 0.5) * 255], -1)
+
+
+def timber_rgb(s, seed, base=(184, 130, 84), rings=22):
+    """Continuous timber grain along x: warped growth lines, fibres and soft figure."""
+    yy = np.mgrid[0:s, 0:s][0] / float(s)
+    # Mostly straight growth lines that drift slowly (low x frequency), plus long fibres.
+    warp = pnoise(s, 1, 2, 10, seed + 1) * 0.55 + pnoise(s, 2, 5, 16, seed + 2) * 0.12
+    ring = 0.5 + 0.5 * np.sin(2 * math.pi * (yy * rings + warp))
+    late = gblur(ring ** 10, 0.5, axes=(0,))
+    fib = streaks(s, 96, seed + 3) * 0.7 + streaks(s, 24, seed + 5) * 0.3
+    figure = pnoise(s, 1, 3, 10, seed + 4) - 0.5
+    f = 1.0 - 0.16 * late + 0.06 * fib + 0.09 * figure
+    rgb = np.array(base, dtype=np.float32)[None, None, :] * f[:, :, None]
+    rgb[:, :, 2] -= late * 10  # late wood is a little warmer
+    return rgb
+
+
+def tex_timber():
+    """Solid timber for posts, beams and furniture. Tile: 2.0 m along the grain x 0.5 m."""
+    save_jpg(timber_rgb(512, 600), "timber.jpg")
+
+
+def tex_boards():
+    """Floor, deck and ceiling boards: 8 boards per tile with staggered butt joints.
+    Tile: 3.2 m along the boards x 1.6 m (0.2 m boards)."""
+    s, boards = 512, 8
+    bh = s // boards
+    rng = np.random.default_rng(610)
+    base = timber_rgb(s, 611, base=(196, 146, 98), rings=30)
+    out = np.zeros_like(base)
+    height = np.ones((s, s), dtype=np.float32)
+    xx = np.arange(s)
+    for b in range(boards):
+        view, hview = out[b * bh:(b + 1) * bh], height[b * bh:(b + 1) * bh]
+        joints = np.sort(rng.integers(0, s, int(rng.integers(1, 3))))
+        rel = np.sort((joints - joints[0]) % s)
+        xr = (xx - joints[0]) % s
+        seg = np.searchsorted(rel, xr, side="right") - 1
+        for k in range(len(rel)):
+            # Each board length is cut from a different part of the timber.
+            shifted = np.roll(base, (int(rng.integers(0, s)), int(rng.integers(0, s))), (0, 1))[b * bh:(b + 1) * bh]
+            mask = seg == k
+            block = shifted[:, mask] * (1.0 + rng.normal(0, 0.05))
+            block[:, :, 0] += rng.normal(0, 4)
+            view[:, mask] = block
+        for j in rel:
+            near = np.minimum((xr - j) % s, (j - xr) % s) < 1.5
+            view[:, near] *= 0.5
+            hview[:, near] = 0.0
+    seam = (np.arange(s) % bh) < 2
+    out[seam] *= 0.42
+    height[seam] = 0.0
+    out[(np.arange(s) % bh) == 2] *= 1.06
+    save_jpg(out, "boards.jpg")
+    save_jpg(normal_map(gblur(height, 0.8), 2.4), "boards-normal.jpg", 92)
+
+
+def tex_stone():
+    """Coursed limestone ashlar. Tile: 2.4 m x 1.2 m (four 0.3 m courses)."""
+    s, courses = 512, 4
+    ch = s // courses
+    rng = np.random.default_rng(620)
+    yy, xx = np.mgrid[0:s, 0:s]
+    grit = gblur(rng.normal(0, 1, (s, s)), 0.7)
+    cloud = pnoise(s, 6, 6, 30, 621) - 0.5
+    rgb = np.zeros((s, s, 3), dtype=np.float32)
+    dist = np.full((s, s), 99.0)
+    for c in range(courses):
+        y0 = c * ch
+        rows = slice(y0, y0 + ch)
+        lengths, total = [], 0
+        while total < s:
+            lengths.append(int(rng.integers(110, 210)))
+            total += lengths[-1]
+        joints = (np.cumsum([0] + lengths[:-1]) * s / total + rng.integers(0, s)).astype(int) % s
+        joints = np.sort(joints)
+        x = np.arange(s)
+        d_joint = np.min(np.abs(((x[None, :] - joints[:, None]) + s // 2) % s - s // 2), axis=0)
+        seg = np.searchsorted(joints, x, side="right") % len(joints)
+        tones = rng.normal(0, 7, len(joints))
+        tints = rng.normal(0, 3, len(joints))
+        block_tone = tones[seg]
+        ly = yy[rows] - y0
+        d_course = np.minimum(ly, ch - 1 - ly)
+        dist[rows] = np.minimum(d_course, d_joint[None, :])
+        base = np.array([222, 211, 190], dtype=np.float32)
+        rgb[rows] = base[None, None, :] + block_tone[None, :, None]
+        rgb[rows, :, 0] += tints[seg][None, :]
+    rgb += grit[:, :, None] * 5 + cloud[:, :, None] * 16
+    mortar = dist < 2.5
+    rgb[mortar] = np.array([186, 178, 164]) + grit[mortar][:, None] * 3
+    edge = (dist >= 2.5) & (dist < 6)
+    rgb[edge] *= (0.9 + 0.1 * (dist[edge] - 2.5) / 3.5)[:, None]
+    height = np.clip((dist - 2.5) / 4.0, 0, 1) * 0.8 + 0.2 * (gblur(rng.random((s, s)), 1.5))
+    save_jpg(rgb, "stone.jpg")
+    save_jpg(normal_map(height, 3.0), "stone-normal.jpg", 92)
+
+
+def tex_marble():
+    """Honed warm-white stone in 0.8 m tiles with soft veins. Tile: 1.6 m x 1.6 m."""
+    s = 512
+    yy, xx = np.mgrid[0:s, 0:s] / float(s)
+    # Irregular vein network (ridged noise), softly broken up, over a faint cloudy ground.
+    n = pnoise(s, 4, 4, 34, 630) * 0.72 + pnoise(s, 10, 10, 44, 631) * 0.28
+    ridge = 1.0 - np.abs(2.0 * n - 1.0)
+    breakup = np.clip(pnoise(s, 3, 3, 14, 633) * 1.8 - 0.4, 0, 1)
+    veins = gblur(ridge ** 16 * breakup, 0.7) * 0.95
+    haze = gblur(ridge ** 4, 2.5) * 0.22
+    cloud = pnoise(s, 4, 4, 24, 632) - 0.5
+    rgb = np.array([240, 235, 226], dtype=np.float32)[None, None, :] + cloud[:, :, None] * 9
+    rgb -= (veins + haze)[:, :, None] * np.array([58, 58, 56])
+    px = np.mgrid[0:s, 0:s]
+    tile = (px[0] // 256) * 2 + px[1] // 256
+    rgb += np.array([0, 3, -4, 2])[tile][:, :, None]
+    joint = ((px[0] % 256) < 2) | ((px[1] % 256) < 2)
+    rgb[joint] = np.array([204, 198, 188])
+    save_jpg(rgb, "marble.jpg")
+
+
+def tex_roof_tiles():
+    """Flat overlapping roof tiles, courses along u. Tile: 2.0 m along the eave x 1.0 m
+    (four 0.25 m courses of 0.25 m tiles). Down-slope is towards the top of the image."""
+    s, courses, per = 512, 4, 8
+    ch, tw = s // courses, s // per
+    rng = np.random.default_rng(640)
+    yy, xx = np.mgrid[0:s, 0:s]
+    course = yy // ch
+    t = (yy % ch) / float(ch)            # 0 at the exposed butt, 1 under the next course
+    xs = (xx + (course % 2) * tw // 2) % s
+    tile = course * per + xs // tw
+    tone = rng.normal(0, 9, courses * per)[tile]
+    grit = gblur(rng.normal(0, 1, (s, s)), 0.8)
+    rgb = np.array([212, 216, 212], dtype=np.float32)[None, None, :] + tone[:, :, None] + grit[:, :, None] * 4
+    rgb *= (1.0 - 0.1 * t)[:, :, None]                      # older, shaded upper part
+    shadow = np.clip((t - 0.86) / 0.14, 0, 1)                # under the butt of the next course
+    rgb *= (1.0 - 0.38 * shadow)[:, :, None]
+    rgb[t < 0.035] *= 1.12                                   # butt edge catches the light
+    gap = (xs % tw) < 3
+    rgb[gap] *= 0.55
+    height = (1.0 - t) * 0.7 + grit * 0.02
+    height[gap] -= 0.25
+    save_jpg(rgb, "roof-tiles.jpg")
+    save_jpg(normal_map(gblur(height, 0.7), 6.0), "roof-tiles-normal.jpg", 92)
+
+
+def tex_roof_seam():
+    """Standing-seam metal: ribs every 0.5 m running down the slope (along v).
+    Tile: 2.0 m along the eave x 2.0 m."""
+    s, seams = 512, 4
+    p = s // seams
+    rng = np.random.default_rng(650)
+    yy, xx = np.mgrid[0:s, 0:s]
+    lx = xx % p
+    down = streaks(s, 64, 651).T                               # faint rolling marks down the slope
+    oil = pnoise(s, 8, 1, 14, 652) - 0.5                       # panel waviness across
+    rgb = np.array([206, 211, 211], dtype=np.float32)[None, None, :] + down[:, :, None] * 2.5 + oil[:, :, None] * 9
+    rgb[(lx >= 0) & (lx < 3)] += 30
+    rgb[(lx >= 3) & (lx < 5)] += 12
+    rgb[(lx >= 5) & (lx < 9)] -= 34
+    rgb[(lx >= 9) & (lx < 14)] -= 12
+    height = np.where(lx < 6, 1.0 - np.abs(lx - 2.5) / 3.5, 0.0) + oil * 0.05
+    save_jpg(rgb, "roof-seam.jpg")
+    save_jpg(normal_map(gblur(height, 0.8), 5.0), "roof-seam-normal.jpg", 92)
+
+
+def tex_thatch_straw():
+    """Layered alang-alang thatch: strands run down the slope, courses along u with the
+    butts towards the top of the image (down-slope). Tile: 3.0 m x 1.5 m (4 courses)."""
+    s, courses = 512, 4
+    ch = s // courses
+    rnd = random.Random(660)
+    w, h = s * 3, s * 2 + ch
+    img = Image.new("RGB", (w, h), (120, 92, 58))
+    d = ImageDraw.Draw(img)
+    hgt = Image.new("L", (w, h), 0)
+    dh = ImageDraw.Draw(hgt)
+    for c in range(h // ch):
+        y0 = c * ch
+        for _ in range(4200):
+            x = rnd.uniform(0, w)
+            y = y0 + rnd.uniform(0, 10)
+            ln = rnd.uniform(70, 170)
+            ang = math.pi / 2 + rnd.uniform(-0.13, 0.13)
+            tone = rnd.randint(-38, 30)
+            grey = rnd.random() < 0.22
+            col = (150 + tone, 136 + tone, 112 + tone) if grey else (192 + tone, 152 + int(tone * 0.85), 96 + int(tone * 0.6))
+            width = rnd.choice([1, 1, 2, 2, 2, 3])
+            end = (x + math.cos(ang) * ln, y + math.sin(ang) * ln)
+            d.line([(x, y), end], fill=col, width=width)
+            dh.line([(x, y), end], fill=int(140 + rnd.uniform(0, 110)), width=width)
+    crop = (s, s, 2 * s, 2 * s)
+    rgb = np.asarray(img.crop(crop)).astype(np.float32)
+    hh = np.asarray(hgt.crop(crop)).astype(np.float32) / 255.0
+    t = (np.arange(s) % ch) / float(ch)
+    shade = np.clip((t - 0.84) / 0.16, 0, 1)
+    rgb *= (1.0 - 0.45 * shade)[:, None, None]
+    rgb[(np.arange(s) % ch) < 4] *= 1.1
+    rgb += (pnoise(s, 3, 3, 14, 661)[:, :, None] - 0.5) * 18
+    height = hh * 0.35 + (1.0 - t)[:, None] * 0.65
+    save_jpg(rgb, "thatch-straw.jpg")
+    save_jpg(normal_map(gblur(height, 0.6), 5.0), "thatch-straw-normal.jpg", 92)
+
+
+def tex_slats():
+    """Vertical timber battens with shadow gaps (louvres, screens, transoms).
+    Tile: 1.2 m x 1.2 m, 0.15 m pitch. Battens run along v."""
+    s, n = 512, 8
+    p = s // n
+    rng = np.random.default_rng(670)
+    grain = np.transpose(timber_rgb(s, 671, base=(186, 134, 88), rings=26), (1, 0, 2))
+    xx = np.mgrid[0:s, 0:s][1]
+    lx = xx % p
+    tone = rng.normal(0, 0.06, n)[xx // p]
+    rgb = grain * (1.0 + tone)[:, :, None]
+    gap = lx >= p - 14
+    rgb[gap] = np.array([46, 37, 30])
+    rgb[(lx < 3)] *= 1.12
+    rgb[(lx >= p - 18) & (lx < p - 14)] *= 0.72
+    height = np.where(gap, 0.0, 1.0)
+    save_jpg(rgb, "slats.jpg")
+    save_jpg(normal_map(gblur(height, 1.0), 2.5), "slats-normal.jpg", 92)
+
+
+def tex_grass_fine():
+    """Lawn detail with no low frequencies, so the tile never reads as stripes.
+    Tile: 3.2 m. Large-scale variation comes from macro.jpg in the shader."""
+    s = 512
+    rng = np.random.default_rng(680)
+    mid = pnoise(s, 14, 14, 40, 681) - 0.5
+    fine = gblur(rng.normal(0, 1, (s, s)), 0.9)
+    blades = streaks(s, 7, 682).T * 0.6 + streaks(s, 5, 683) * 0.4
+    var = mid * 20 + fine * 9 + blades * 7
+    base = np.array([100, 132, 70], dtype=np.float32)
+    rgb = base[None, None, :] + var[:, :, None] * np.array([0.8, 1.0, 0.55])
+    save_jpg(rgb, "grass-fine.jpg", 88)
+
+
+def tex_macro():
+    """Smooth large-scale variation (grayscale) blended over lawns, paving and plaster."""
+    s = 256
+    m = pnoise(s, 4, 4, 18, 690) * 0.7 + pnoise(s, 9, 9, 24, 691) * 0.3
+    save_jpg(m * 255, "macro.jpg", 92)
+
+
+def tex_fabric():
+    """Upholstery weave (neutral, tinted per material). Tile: 0.3 m, 48 warp and weft
+    threads, with slubs and a soft mottle so large cushions never look flat."""
+    s, n = 256, 48
+    rng = np.random.default_rng(700)
+    yy, xx = np.mgrid[0:s, 0:s]
+    p = s / n
+    u, v = (xx % p) / p, (yy % p) / p
+    over = ((xx // p + yy // p) % 2).astype(np.float32)          # plain weave
+    warp = np.sin(math.pi * u) ** 0.6
+    weft = np.sin(math.pi * v) ** 0.6
+    thread = over * warp + (1 - over) * weft
+    slub = streaks(s, 40, 701) * 0.5 + streaks(s, 40, 702).T * 0.5
+    mottle = pnoise(s, 3, 3, 12, 703) - 0.5
+    f = 0.86 + 0.12 * thread + 0.03 * slub + 0.06 * mottle
+    rgb = np.array([236, 232, 224], dtype=np.float32)[None, None, :] * f[:, :, None]
+    save_jpg(rgb, "fabric.jpg", 90)
+    save_jpg(normal_map(gblur(thread + 0.15 * slub, 0.6), 1.6), "fabric-normal.jpg", 92)
+
+
+def tex_rattan():
+    """Hand-woven rattan cane (chairs, pendants, screens). Tile: 0.24 m.
+    Wide flat strands over and under in a 2/2 basket weave with dark gaps."""
+    s, n = 256, 8
+    p = s // n
+    rng = np.random.default_rng(710)
+    yy, xx = np.mgrid[0:s, 0:s]
+    cx, cy = xx // p, yy // p
+    lx, ly = (xx % p) / p, (yy % p) / p
+    horiz = ((cx // 2 + cy // 2) % 2) == 0
+    across = np.where(horiz, ly, lx)
+    along = np.where(horiz, lx, ly)
+    strand = np.clip(1.0 - np.abs(across - 0.5) * 2.4, 0, 1) ** 0.5
+    fib = np.where(horiz, streaks(s, 20, 711), streaks(s, 20, 712).T)
+    tone = rng.normal(0, 0.06, (n, n))[cy, cx]
+    f = (0.55 + 0.45 * strand) * (1.0 + tone + 0.04 * fib) * (0.92 + 0.08 * np.sin(math.pi * along))
+    rgb = np.array([214, 178, 124], dtype=np.float32)[None, None, :] * f[:, :, None]
+    rgb[strand < 0.15] = np.array([70, 52, 34])
+    save_jpg(rgb, "rattan.jpg", 90)
+    save_jpg(normal_map(gblur(strand + 0.3 * (1 - np.abs(along - 0.5)), 0.7), 3.0), "rattan-normal.jpg", 92)
+
+
+def furnishings():
+    print("Generating v4.9 furnishing set into", OUT)
+    tex_fabric()
+    tex_rattan()
+
+
+def tex_foliage():
+    """Dense broadleaf foliage for shrubs, hedges and tree canopies (neutral green,
+    tinted per material). Thousands of pointed leaves are painted back to front with
+    wrap-around copies (seamless); each leaf is lit along its length with a darker
+    midrib, and deep shadow shows between them. The height map (later leaves sit
+    higher) drives the normal map. Tile: about 0.8 m on shrubs."""
+    s = 512
+    rng = np.random.default_rng(760)
+    col = Image.new("RGB", (s, s), (18, 34, 16))
+    hgt = Image.new("L", (s, s), 0)
+    dc, dh = ImageDraw.Draw(col), ImageDraw.Draw(hgt)
+    n = 2600
+    for i in range(n):
+        cx, cy = rng.random() * s, rng.random() * s
+        ln = rng.uniform(16, 34)
+        wd = ln * rng.uniform(0.32, 0.46)
+        a = rng.uniform(0, 2 * math.pi)
+        ca, sa = math.cos(a), math.sin(a)
+        depth = i / n
+        # Leaf colour: deep to fresh green with a little yellow and blue variation.
+        g = 70 + 120 * depth ** 0.8 + rng.normal(0, 12)
+        r = g * rng.uniform(0.42, 0.62)
+        b = g * rng.uniform(0.25, 0.42)
+        # Outline: pointed at both ends, widest a third of the way along.
+        pts = []
+        for t in np.linspace(0, 1, 9):
+            w = wd * 0.5 * math.sin(math.pi * t) * (1.15 - 0.3 * t)
+            pts.append((t * ln, w))
+        for t in np.linspace(1, 0, 9)[1:-1]:
+            w = wd * 0.5 * math.sin(math.pi * t) * (1.15 - 0.3 * t)
+            pts.append((t * ln, -w))
+        for ox in (-s, 0, s):
+            for oy in (-s, 0, s):
+                x0, y0 = cx + ox, cy + oy
+                if x0 + ln < -2 or x0 - ln > s + 2 or y0 + ln < -2 or y0 - ln > s + 2:
+                    continue
+                poly = [(x0 + px * ca - py * sa, y0 + px * sa + py * ca) for px, py in pts]
+                dc.polygon(poly, fill=(int(r), int(g), int(b)))
+                dh.polygon(poly, fill=int(40 + 215 * depth))
+                # Sunlit upper half and midrib.
+                tip = (x0 + ln * 0.92 * ca, y0 + ln * 0.92 * sa)
+                dc.line([(x0 + 2 * ca, y0 + 2 * sa), tip], fill=(int(r * 0.7), int(g * 0.72), int(b * 0.7)), width=1)
+    rgb = np.asarray(col, dtype=np.float32)
+    h = np.asarray(hgt, dtype=np.float32) / 255.0
+    # Ambient occlusion: low leaves (deep in the clump) are darker.
+    occl = gblur(h, 3.0)
+    rgb *= (0.55 + 0.6 * occl)[:, :, None]
+    rgb *= (0.92 + 0.16 * (pnoise(s, 3, 3, 12, 761) - 0.5))[:, :, None]
+    save_jpg(rgb * 1.12, "foliage.jpg", 88)
+    save_jpg(normal_map(gblur(h, 0.9), 5.0), "foliage-normal.jpg", 90)
+
+
+def tex_bark():
+    """Tree bark: vertical fissured ridges with lichen flecks. Tile: 1.0 m round x
+    2.0 m up the trunk; ridges run along v (image y), so the trunk's height."""
+    s = 256
+    rid = streaks(s, 70, 770).T * 0.7 + streaks(s, 18, 771).T * 0.3
+    crack = np.clip(-rid - 0.6, 0, None)
+    plate = pnoise(s, 6, 2, 14, 772) - 0.5
+    f = 0.82 + 0.1 * rid - 0.35 * crack + 0.08 * plate
+    rgb = np.array([150, 124, 98], dtype=np.float32)[None, None, :] * f[:, :, None]
+    lichen = pnoise(s, 10, 10, 24, 773) > 0.82
+    rgb[lichen] = rgb[lichen] * 0.6 + np.array([120, 128, 96]) * 0.4
+    save_jpg(rgb, "bark.jpg", 88)
+    save_jpg(normal_map(gblur(rid - 1.5 * crack, 0.8), 2.5), "bark-normal.jpg", 90)
+
+
+def tex_mulch():
+    """Planting-bed mulch: shredded bark chips over dark soil. Tile: 1.2 m."""
+    s = 256
+    rng = np.random.default_rng(780)
+    img = Image.new("RGB", (s, s), (48, 36, 27))
+    d = ImageDraw.Draw(img)
+    for _ in range(2200):
+        cx, cy = rng.random() * s, rng.random() * s
+        ln, wd = rng.uniform(3, 9), rng.uniform(1.2, 2.6)
+        a = rng.uniform(0, math.pi)
+        tone = rng.uniform(0.6, 1.25)
+        c = tuple(int(v * tone) for v in (112, 80, 54))
+        for ox in (-s, 0, s):
+            for oy in (-s, 0, s):
+                x0, y0 = cx + ox, cy + oy
+                if -10 < x0 < s + 10 and -10 < y0 < s + 10:
+                    dx, dy = math.cos(a) * ln / 2, math.sin(a) * ln / 2
+                    d.line([(x0 - dx, y0 - dy), (x0 + dx, y0 + dy)], fill=c, width=int(round(wd)))
+    rgb = np.asarray(img, dtype=np.float32)
+    rgb *= (0.9 + 0.2 * (pnoise(s, 3, 3, 12, 781) - 0.5))[:, :, None]
+    save_jpg(rgb, "mulch.jpg", 88)
+
+
+def landscaping():
+    print("Generating v4.9 landscaping set into", OUT)
+    tex_foliage()
+    tex_bark()
+    tex_mulch()
+
+
+def surfaces():
+    print("Generating v4.9 surface set into", OUT)
+    tex_timber()
+    tex_boards()
+    tex_stone()
+    tex_marble()
+    tex_roof_tiles()
+    tex_roof_seam()
+    tex_thatch_straw()
+    tex_slats()
+    tex_grass_fine()
+    tex_macro()
+
+
+# ----------------------------------------------------------------------------
 # Signage helpers
 # ----------------------------------------------------------------------------
 def spaced_text(draw, cx, cy, text, font, fill, spacing=0.0, anchor_mid=True):
@@ -712,4 +1174,19 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import sys
+
+    # `surfaces` regenerates only the v4.9 world-mapped surface set, so the signs and the
+    # original textures are left byte-for-byte untouched.
+    # `furnishings` does the same for the upholstery and rattan maps.
+    if sys.argv[1:] == ["surfaces"]:
+        surfaces()
+    elif sys.argv[1:] == ["furnishings"]:
+        furnishings()
+    elif sys.argv[1:] == ["landscaping"]:
+        landscaping()
+    else:
+        main()
+        surfaces()
+        furnishings()
+        landscaping()

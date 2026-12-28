@@ -42,12 +42,13 @@ js/facilities.js      Facility content data + viewpoint/marker data
 js/components.js      shared-material, interactive-object, facility-info, facility-navigation,
                       water-animation, day-night-cycle, sway-animation, rotating-object,
                       door-interaction, collider-box
-js/builders.js        Reusable geometry builders + facility builders (reception, pool, garden...)
+js/builders.js        Reusable geometry builders (incl. the Stage G kit) + facility builders (reception, pool, garden...)
 js/scene.js           Scene creation, sky, lighting, world assembly, player and model loading
 js/animations.js      fountain-jet, cloud-drift, pulse-animation components + environment director
 js/navigation.js      Collision registry, resort-walk component, teleport + guided tour
 js/player.js          GuestCamera, guest-motion, indexed floors, overhead and camera obstacles
 js/drone.js           drone-flight: separate aerial free camera rig (build 4.8.0)
+js/furniture.js       Merged furniture library for the facility interiors (build 4.9.0)
 js/interactions.js    Pointer and proximity routing (info / visit / door / bell), hover tooltip
 js/config.js          Contact placeholders and enquiry settings
 js/inquiry.js         Local draft validation, preview, copy and reset
@@ -73,7 +74,7 @@ documentation/              Academic documentation, asset attributions, screensh
 | Poolside bar & spa feature | Bar at (37.2, -2.4); spa basin at (37.5, 12.5) |
 | Garden promenade | x=0, z 16→-30; garden plaza radius 6.5 at (0,-14) with tiered fountain |
 | Garden pergola lounge | (0, -33), timber deck 8×7 |
-| The Canopy Restaurant | x∈[-39, -19], z∈[-4, 11]; front esplanade at z≈14 |
+| The Canopy Restaurant | Hall approximately x∈[-39, -19], z∈[-4, 11]; G3 kitchen wing and approved walking collider x∈[-35.7, -22.3], z∈[-9, -3.95]; front esplanade at z≈14 |
 | West garden walk | x≈-17.4, z -55→14, linking garden, restaurant, gym and villas |
 | Luxury Villas | Garden Villa (-29.5,-66), Lagoon Villa (-46.5,-66), private walk at z≈-55 |
 | Fitness & Wellness Centre | x∈[-47, -25], z∈[-42, -30]; wellness basin (-40,-26) |
@@ -88,7 +89,9 @@ documentation/              Academic documentation, asset attributions, screensh
 | 2 | **Four additional facilities**: villas with interactive doors, restaurant, conference centre, fitness centre, connecting paths, signage, info boards and seven-facility HUD/guided tour | Done |
 | 3 | Hospitality website, local enquiry drafts, contact placeholders, facility links and guided commentary with playback controls | Done |
 | 4 | Animated resort guest, dual-perspective exploration, collision-aware camera, joystick and proximity interaction; refinement: GTA-style chase camera, palm-trunk avoidance, smooth obstruction lift, cache-busting; reduced-motion comfort settings (build 4.7.0); drone / aerial free camera (build 4.8.0) | Implemented and automated QA passed; manual camera-feel test pending |
-| 5 | Optimization pass, automated QA, performance measurements | Planned |
+| 4.9.0 | **Visual polish** (Stages B–F): procedural materials and textures, furniture library and interiors, roofs, downlights, window glow and light well, landscaping, integration fixes, shader precompilation and variant reduction | Implemented and automated QA passed; awaiting release approval |
+| 4.9.0 (Stage G) | **Architectural redesign** (G0–G9): shared geometry kit, all seven facilities, arrival infrastructure and integration review. Approved static walking colliders: 307 → 314 (G1 +4, G2 +2, G3 +1). | Complete locally; G9 recorded 590 entities. Automated QA passed; physical-device testing and release approval remain outstanding. |
+| 5 | Optimization pass, automated QA, performance measurements | Partly done in 4.9.0 (software-renderer measurements in `PROJECT_STATUS.md`); physical-device measurement pending |
 | 6 | Academic documentation HTML/PDF, attribution register, deployment guide, README, final ZIP check | Planned |
 
 ## 6. Dependencies
@@ -104,9 +107,10 @@ documentation/              Academic documentation, asset attributions, screensh
 | --- | --- |
 | Many entities each with unique materials | `shared-material` registry shares a small set of `MeshStandardMaterial` instances |
 | Many palms / chairs / loungers as multi-part entities | Single-mesh vertex-coloured GLBs reused across the resort |
-| Texture weight | 256–512 px seamless textures; 2 sky maps only; no giant images |
+| Texture weight | Mostly 256–1024 px seamless textures, plus one 2048 × 1024 sky map. The whole `assets/textures/` folder is about 2.8 MB. |
+| Shader compilation stalls | All programs are compiled with `renderer.compileAsync` before the first frame. Instanced batches share programs (white `instanceColor`), and transparent double-sided materials draw in a single pass (build 4.9.0). |
 | Shadow cost | One shadow-casting directional light with a 2048² map |
-| Point light cost | 11 short-range lights with daytime intensity reduced by the day/night cycle |
+| Point light cost | 15 short-range point lights, dimmed in daytime by the day/night cycle. Each one adds work to every lit shader. |
 | JS animation overhead | Texture-offset water, 3 cloud banks, one tick per palm crown, rotating fan groups; day-night environment applied at most ~7 times/second |
 | Initial load blocking landing page | A-Frame scene and all textures/GLB models are loaded only after the user enters the tour; progress reported by the loader |
 | Missing assets | Texture loader falls back to a generated colour texture; a GLB error displays the failed model and a reload action |
@@ -132,7 +136,7 @@ documentation/              Academic documentation, asset attributions, screensh
 - The existing `#camera-rig` is the guest's foot position. It carries a `#guest` skinned GLB and sibling `#camera`. Facility teleports reset velocity, set the ground height and orient both views. A perspective change only moves the camera locally and changes body visibility.
 - `resort-walk` converts input into camera-relative motion, limits acceleration and braking, and resolves X and Z in substeps of at most 20 ms. The 0.38 m player radius, pool boundary and closed-door checks remain active during hops. Open doors use a rotated leaf test. Upper-level furnishings no longer block the ground floor.
 - `guest-motion` blends three embedded clips with the existing Three.js animation mixer. Walk and run phase follows accepted travel (1.52 m and 2.64 m per cycle); facing follows actual motion. No separate animation runtime is required.
-- Before instancing clears its matrices, `indexWorld` extracts low walking surfaces and bins nearby obstruction boxes by 8 m cells. The camera checks a padded segment against local boxes and the three door leaves. Its shoulder boom retracts immediately and eases back towards the selected 2.6–6.25 m zoom. First-person eye height is 1.64 m above the feet.
+- Before instancing clears its matrices, `indexWorld` extracts low walking surfaces and bins nearby obstruction boxes by 8 m cells. The camera checks a padded segment against local boxes and the three door leaves. Its shoulder boom retracts immediately and eases back towards the selected 2.4–6.5 m zoom (since refinement 2). First-person eye height is 1.64 m above the feet.
 - The existing A-Frame cursor still picks scene objects. E and the touch button rank nearby, forward-facing targets by distance and direction, check structural visibility, then use the same `interactive-object` dispatch. Prompts refresh at most every 100 ms during normal walking; activation rechecks the target.
 - **Chase camera (refinement):** `GuestCamera.follow(dt, speed)` eases `yaw` toward the guest's heading using `pace(speed) × sin(heading − yaw) × behind(cos)`, where pace is 0.40 rad/s walking and 0.62 rad/s sprinting. It is eased at 4/s and capped so it never overshoots.
   - Movement stays camera-relative, so holding A/D traces a wide arc (about 4.4 m radius walking, 6.7 m sprinting).
@@ -147,7 +151,7 @@ documentation/              Academic documentation, asset attributions, screensh
   5. An eased lift toward eye height below a 1.05 m reach.
   6. Body hiding with hysteresis.
 - **Why only palms slide:** a generic "slim obstacle" rule was measured and rejected. 388 batch posts, mullions and slats of 0.8 m or less form building facades, and they must keep full line-of-sight protection.
-- **Cache-busting:** `index.html` holds the single build version (currently `?v=4.8.0`; it was `?v=4.1.0` when this refinement shipped), and `js/main.js` appends its own query to the lazily loaded engine scripts. Bump the version in `index.html` on every release.
+- **Cache-busting:** `index.html` holds the single build version (currently `?v=4.9.0`; it was `?v=4.1.0` when this refinement shipped), and `js/main.js` appends its own query to the lazily loaded engine scripts. Bump the version in `index.html` on every release.
 - **QA (`tools/qa.js`):** sustained W/A/S/D and sprint-arc tests sample every frame in simulated time. They check tracking, boom distance, behind-ness, yaw rate, trunk clearance, heading alignment, the manual-orbit hold and resume, backing into the reception wall, and the cache-busting versions.
 - **Refinement 2 (build 4.2.0)** supersedes the chase rates, boom length, 12/s ease-out and facing rule above. The full list is in `PROJECT_STATUS.md`:
   - camera aimed 1.5 m above the feet with a 0.3 m shoulder, a 4 m boom and adaptive FOV;
