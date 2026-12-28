@@ -1355,8 +1355,11 @@
       // Staggered canopy silhouettes soften the skyline beyond the boundary.
       for(let i=0;i<120;i++) {
         const a=i*2.4, r=68+(i%7)*4;
-        const x=Math.cos(a)*r, z=Math.sin(a)*r-9;
+        const x=Math.cos(a)*r;
+        let z=Math.sin(a)*r-9;
         if(Math.abs(x)<57 && z>-77 && z<64) continue;
+        // Keep the boundary crowns (radius 4.7 m) outside the future lagoon.
+        if (z<=-77 && x>5-4.7 && x<30+4.7) z=Math.min(z,-80);
         cyl('trunk',x,2.6,z,0.43,5.2);
         ball('leafDark',x,5.4,z,4.7,0.82);
         ball('leaf',x+2,6+i%4,z,3.5);
@@ -1689,7 +1692,7 @@
      *    tier's front eave, with a boarded soffit, exposed rafters and a plate on four
      *    square posts on stone bases (x -36.6, -34.4, -24.6, -22.4; z -57.85), clear of
      *    the door swing, the route (x -30.9..-28.1), the furniture and the planters. The
-     *    villas marker (x -38, z -57.3) keeps 1.1 m to the roof edge.
+     *    villas marker sits between the two villas.
      *  - Rear: stone base, timber pilasters, framed batten privacy screens and a high
      *    louvred band, all within the back wall's collider margin.
      */
@@ -1860,19 +1863,20 @@
         {type:'louvres',tilt:12,spacing:0.16,size:[0.14,0.025],frame:{mat:'woodDark',size:[0.1,0.12]},panels:2,index:'members'});
     }
     function villas() {
+      const lx=-3, lz=-66;   // Lagoon Villa centre; all its X positions follow lx
       box('path',-17.4,0.025,-20.5,3.0,0.06,69);
-      box('paving',-36.0,0.024,-55.0,38.0,0.055,3.2);
+      box('paving',-16,0.024,-55.0,41,0.055,3.2);
       box('paving',-29.5,0.03,-58.3,2.8,0.055,4.4);
-      box('paving',-46.5,0.03,-58.3,2.8,0.055,4.4);
+      box('paving',lx,0.03,-58.3,2.8,0.055,4.4);
       box('hedge',-55.5,1,-68.5,0.8,2,15);
       box('hedge',-37,1,-75.8,36,2,0.8);
-      for (const x of [-24,-32,-48.55,-53]) {
+      for (const x of [-24,-32,lx-2.05,lx-6.5]) {
         cyl('metalDark',x,0.45,-53.2,0.08,0.9);
         box('lantern',x,1.0,-53.2,0.26,0.42,0.26);
         cyl('gold',x,1.24,-53.2,0.18,0.06);
       }
       flowerStrip(-25.5,-53.2,4,0,0.62);
-      flowerStrip(-50.5,-53.2,4,0,0.62);
+      flowerStrip(lx-4,-52.6,4,0,0.62);
 
       // Garden Villa — single-storey thatched pavilion (Stage G1: a bale / joglo-inspired
       // two-tier roof with a raised crown and a lean-to veranda roof; see gardenVillaRoof()).
@@ -1993,9 +1997,9 @@
 
       // Lagoon Villa — two-level modern residence with upper balcony (Stage G2: a
       // floating roof plane, stone blades and timber screens; see lagoonVillaShell()).
-      const lx=-46.5, lz=-66.0;
       box('stone',lx,0.13,lz,13.8,0.26,12.2);
       box('marble',lx,0.285,lz,12.8,0.05,11.2);
+      box('stoneDark',lx,0.095,-58.8,10,0.19,2.2);  // recessed support below the deck
       box('deckWood',lx,0.28,-58.8,10.8,0.18,2.4);
       box('stone',lx,0.1,-57.25,3.0,0.2,0.8);
       solid('plaster',lx,1.9,-71.9,13.4,3.5,0.3,'wall');
@@ -2006,56 +2010,56 @@
         for (let i=0;i<4;i++) box('woodDark',lx+s*6.6,2.2,-70.0+i*3.0,0.3,2.6,0.12);
         box('woodDark',lx+s*6.6,0.98,lz,0.42,0.06,11.9);
       }
-      for (const [x,w] of [[-50.225,5.75],[-42.775,5.75]]) {
+      for (const [x,w] of [[lx-3.725,5.75],[lx+3.725,5.75]]) {
         solid('stone',x,0.55,-60.0,w,0.7,0.3,'wall');
         box('glass',x,2.2,-60.0,w-0.2,2.5,0.08);
       }
-      // G2: the glazed transom now sits over the doorway (x -47.35..-45.65; it was
-      // centred 0.8 m to the west, leaving a slot above the door), on a door head.
+      // Glazed transom centred over the 1.7 m doorway.
       box('glass',lx,3.13,-60.0,1.7,0.55,0.06);
       box('woodDark',lx,2.86,-60.0,1.7,0.06,0.14);
       villaDoor('lagoon-villa-door',lx-0.8,-60.0,'Open Lagoon Villa door');
       box('signBoard',lx-3.4,3.2,-59.82,2.86,0.66,0.08);    // true 4.27:1 artwork proportion
       signFrame(lx-3.4,3.2,-59.82,2.86,0.66,0.08);
       sign('signLagoonVilla',lx-3.4,3.2,-59.76,2.56,0.6);
-      // Upper floor slab and ceiling, split around the stairwell (x -42.6..-40.725, z -66.1..-62.4).
-      for (const [x0,x1,z0,z1] of [[-53.4,-42.6,-72.1,-59.9],[-42.6,-39.6,-72.1,-66.1],[-42.6,-39.6,-62.4,-59.9],[-40.725,-39.6,-66.1,-62.4]]) {
+      // Split the slab, ceiling and walking surface at the same stairwell edges.
+      const west=lx+3.9, east=lx+5.775, sx=lx+4.85;
+      for (const [x0,x1,z0,z1] of [[lx-6.9,west,-72.1,-59.9],[west,lx+6.9,-72.1,-66.1],[west,lx+6.9,-62.4,-59.9],[east,lx+6.9,-66.1,-62.4]]) {
         span('woodDark',x0,x1,3.55,0.28,z0,z1);
-        span('ceilingWood',Math.max(x0,-53.25),Math.min(x1,-39.75),3.72,0.08,Math.max(z0,-71.95),Math.min(z1,-60.05));
+        span('ceilingWood',Math.max(x0,lx-6.75),Math.min(x1,lx+6.75),3.72,0.08,Math.max(z0,-71.95),Math.min(z1,-60.05));
       }
       // Walkable upper floor (top 3.89 m): bedroom, stair landing and balcony.
-      for (const [x0,x1,z0,z1] of [[-52.3,-42.6,-71.3,-61.0],[-42.6,-40.725,-71.3,-66.1],[-42.6,-40.725,-62.4,-61.0]]) {
+      for (const [x0,x1,z0,z1] of [[lx-5.8,west,-71.3,-61.0],[west,east,-71.3,-66.1],[west,east,-62.4,-61.0]]) {
         span('deckWood',x0,x1,3.875,0.03,z0,z1);
         walk(x0,x1,z0,z1,3.89);
       }
-      walk(-51.6,-41.4,-61.0,-57.6,3.88);
+      walk(lx-5.1,lx+5.1,-61.0,-57.6,3.88);
       // Staircase along the east wall: 17 treads of 0.2 m rising south to the
       // landing; the 18th rise is the upper floor. Bottom step at z -67.5.
-      const rise=(3.89-0.31)/18, sx=-41.65;
+      const rise=(3.89-0.31)/18;
       for (let k=1;k<=17;k++) {
         const top=0.31+k*rise, z0=-67.5+(k-1)*0.3, zc=z0+0.15;
         box('plaster',sx,(0.31+top-0.04)/2,zc,1.8,top-0.04-0.31,0.3);
         box('deckWood',sx,top-0.02,zc,1.82,0.04,0.32);
-        walk(-42.55,-40.75,z0,z0+0.3,top);
-        if (k%4===1) box('railPost',-42.6,top+0.475,zc,0.05,0.95,0.05);
+        walk(sx-0.9,sx+0.9,z0,z0+0.3,top);
+        if (k%4===1) box('railPost',west,top+0.475,zc,0.05,0.95,0.05);
       }
       // Sloped handrail (bottom 1.26 m at z -67.5, top 4.64 m at z -62.4), stair
       // wall under the upper east wall, and the wall closing the space under the landing.
-      box('rail',-42.6,2.95,-64.95,0.06,0.06,6.12,0,-33.5);
-      box('plaster',-40.62,1.86,-63.825,0.25,3.1,7.35);
-      box('plaster',-42.6,1.86,-61.275,0.1,3.1,2.25);
+      box('rail',west,2.95,-64.95,0.06,0.06,6.12,0,-33.5);
+      box('plaster',lx+5.88,1.86,-63.825,0.25,3.1,7.35);
+      box('plaster',west,1.86,-61.275,0.1,3.1,2.25);
       // Upstairs glass balustrade around the stairwell.
-      box('glassRail',-42.6,4.39,-64.25,0.04,1.0,3.7);
-      box('gold',-42.6,4.92,-64.25,0.08,0.06,3.75);
-      box('glassRail',-41.66,4.39,-66.1,1.87,1.0,0.04);
-      box('gold',-41.66,4.92,-66.1,1.95,0.06,0.08);
-      for (const [x,z] of [[-42.6,-66.1],[-42.6,-62.4],[-40.75,-66.1]]) box('woodDark',x,4.4,z,0.07,1.04,0.07);
+      box('glassRail',west,4.39,-64.25,0.04,1.0,3.7);
+      box('gold',west,4.92,-64.25,0.08,0.06,3.75);
+      box('glassRail',lx+4.84,4.39,-66.1,1.87,1.0,0.04);
+      box('gold',lx+4.84,4.92,-66.1,1.95,0.06,0.08);
+      for (const [x,z] of [[west,-66.1],[west,-62.4],[sx+0.9,-66.1]]) box('woodDark',x,4.4,z,0.07,1.04,0.07);
       // Stair colliders: a balustrade on every level, the walls at ground level and
       // the upstairs stairwell rail above head height of anyone on the stairs.
-      levelBlock(-42.6,-64.95,0.1,5.1,'balustrade',-1,9);
-      block(-42.6,-61.275,0.1,2.25,'wall');
-      block(-40.62,-63.825,0.25,7.35,'wall');
-      levelBlock(-41.66,-66.1,1.9,0.1,'rail',3.6,9);
+      levelBlock(west,-64.95,0.1,5.1,'balustrade',-1,9);
+      block(west,-61.275,0.1,2.25,'wall');
+      block(lx+5.88,-63.825,0.25,7.35,'wall');
+      levelBlock(lx+4.84,-66.1,1.9,0.1,'rail',3.6,9);
       box('deckWood',lx,3.785,-59.3,10.4,0.19,3.4);   // underside clear of the ceiling (no z-fighting)
       // Crisp rendered slab edge around the upper floor and the balcony.
       box('plaster',lx,3.55,-72.17,13.95,0.36,0.1);
@@ -2065,66 +2069,68 @@
       // G2: slim steel columns on stone plinths under the balcony's front edge (same
       // 0.65 m colliders as the former round posts); the stone blades close its ends,
       // so the side glass rails go; a timber handrail replaces the gold cap.
-      for (const x of [-50.6,-42.4]) {
+      for (const x of [lx-4.1,lx+4.1]) {
         box('stoneDark',x,0.495,-57.8,0.36,0.25,0.36);
         box('metalDark',x,(0.62+3.69)/2,-57.8,0.16,3.69-0.62,0.16);
         block(x,-57.8,0.65,0.65,'column');
       }
-      for (const x of [-50.2,-43.6]) downlight(x,3.68,-58.9,0.37,3.0);
+      for (const x of [lx-3.7,lx+2.9]) downlight(x,3.68,-58.9,0.37,3.0);
       box('glassRail',lx,4.35,-57.65,10.05,0.95,0.06);
       box('woodDark',lx,4.85,-57.65,10.05,0.06,0.1);
       // Balcony: teak lounge chairs facing the view, either side of a side table
-      // (the doorway lane at x -45.1 stays clear).
-      for (const x of [-48.6,-43.75]) furn('outdoorChair',x,3.88,-58.5,180,{mats:{cushion:'fabricSand'}});
+      // (the doorway lane at lx+1.4 stays clear).
+      const balconyChairs=[lx-2.1,lx+2.75], balconyPots=[lx-4,lx+4];
+      for (const x of balconyChairs) furn('outdoorChair',x,3.88,-58.5,180,{mats:{cushion:'fabricSand'}});
       furn(['cafeTable',0.3,0.5],lx,3.88,-58.4,0,{mats:{top:'teak',base:'teak'}});
-      for (const x of [-50.5,-42.5]) planter(x,-58.2,3.88);
+      for (const x of balconyPots) planter(x,-58.2,3.88);
       box('plaster',lx,5.3,-71.4,12.0,3.0,0.25);
       for (const s of sides) box('plaster',lx+s*5.9,5.3,-66.2,0.25,3.0,10.4);
-      // Upstairs glass front with an open doorway (x -45.9..-44.35) onto the balcony.
+      // Upstairs glass front with a 1.55 m open doorway onto the balcony.
       // Panes end 2 cm inside the door jambs (their edges were flush with the jamb faces).
-      box('glass',-49.11,5.3,-61.0,6.38,2.7,0.08);
-      box('glass',-42.515,5.3,-61.0,3.63,2.7,0.08);
-      box('woodDark',-45.125,6.45,-61.0,1.55,0.4,0.16);
-      for (const x of [-45.95,-44.3]) box('woodDark',x,5.3,-61.0,0.1,2.8,0.18);
+      box('glass',lx-2.61,5.3,-61.0,6.38,2.7,0.08);
+      box('glass',lx+3.985,5.3,-61.0,3.63,2.7,0.08);
+      box('woodDark',lx+1.375,6.45,-61.0,1.55,0.4,0.16);
+      for (const x of [lx+0.55,lx+2.2]) box('woodDark',x,5.3,-61.0,0.1,2.8,0.18);
       // G2: the end mullions meet the stone piers' faces; the head beam ends at the walls.
-      for (const x of [-51.465,-48.95,-46.5,-44.05,-41.535]) box('woodDark',x,5.3,-61.0,0.12,2.8,0.16);
+      for (const x of [lx-4.965,lx-2.45,lx,lx+2.45,lx+4.965]) box('woodDark',x,5.3,-61.0,0.12,2.8,0.16);
       box('woodDark',lx,6.72,-61.0,12.05,0.14,0.18);   // head beam closing the strip under the ceiling
       box('ceilingWood',lx,6.85,lz,13.0,0.12,11.8);
       // G2: the hipped roof, its deck and gold band give way to the floating roof plane.
       lagoonVillaShell(lx,lz);
       // Living room by the west glazing: sofa, two armchairs, coffee table, floor lamp,
       // and a console with a lamp against the back wall.
-      box('rugTeal',-50.6,0.315,-65.3,3.9,0.02,3.4);
-      furn(['sofa',2.4],-52.45,0.31,-65.3,-90,{mats:{upholstery:'fabricCharcoal',pillowA:'fabricRust',pillowB:'fabricSand'}});
-      block(-52.45,-65.3,0.86,2.4,'sofa');
-      furn(['coffeeTable',1.2,0.65,0.4],-50.85,0.31,-65.3,90,{mats:{top:'marble'}});
-      block(-50.85,-65.3,0.65,1.2,'table');
-      furn('tableDecor',-50.85,0.71,-65.3,90);
+      box('rugTeal',lx-4.1,0.315,-65.3,3.9,0.02,3.4);
+      furn(['sofa',2.4],lx-5.95,0.31,-65.3,-90,{mats:{upholstery:'fabricCharcoal',pillowA:'fabricRust',pillowB:'fabricSand'}});
+      block(lx-5.95,-65.3,0.86,2.4,'sofa');
+      furn(['coffeeTable',1.2,0.65,0.4],lx-4.35,0.31,-65.3,90,{mats:{top:'marble'}});
+      block(lx-4.35,-65.3,0.65,1.2,'table');
+      furn('tableDecor',lx-4.35,0.71,-65.3,90);
       for (const z of [-64.45,-66.15]) {
-        furn('armchair',-49.25,0.31,z,90,{mats:{upholstery:'fabricSand',pillow:'fabricRust'}});
-        block(-49.25,z,0.85,0.85,'chair');
+        furn('armchair',lx-2.75,0.31,z,90,{mats:{upholstery:'fabricSand',pillow:'fabricRust'}});
+        block(lx-2.75,z,0.85,0.85,'chair');
       }
-      furn('floorLamp',-52.6,0.31,-63.55);
-      furn(['desk',1.8,0.45],-50.2,0.31,-71.45,180);
-      block(-50.2,-71.45,1.8,0.45,'cabinet');
-      furn('tableLamp',-50.8,1.07,-71.5);
-      furn('vase',-49.6,1.07,-71.45);
-      for (const z of [-71.3,-60.7]) furn(['curtain',0.9,3.0],-52.85,0.31,z,90);
+      furn('floorLamp',lx-6.1,0.31,-63.55);
+      furn(['desk',1.8,0.45],lx-3.7,0.31,-71.45,180);
+      block(lx-3.7,-71.45,1.8,0.45,'cabinet');
+      furn('tableLamp',lx-4.3,1.07,-71.5);
+      furn('vase',lx-3.1,1.07,-71.45);
+      for (const z of [-71.3,-60.7]) furn(['curtain',0.9,3.0],lx-6.35,0.31,z,90);
       // Dining for four west of the staircase, under a rattan pendant.
-      table(-44.8,0.31,-64.0,1.5,0.85,'woodLight');
+      const diningX=lx+1.7;
+      table(diningX,0.31,-64.0,1.5,0.85,'woodLight');
       for (const ox of [-0.4,0.4]) {
-        chair(-44.8+ox,0.31,-64.65,180,'fabricSand','woodLight');
-        chair(-44.8+ox,0.31,-63.35,0,'fabricSand','woodLight');
+        chair(diningX+ox,0.31,-64.65,180,'fabricSand','woodLight');
+        chair(diningX+ox,0.31,-63.35,0,'fabricSand','woodLight');
       }
-      furn(['tableSetting',0.85],-44.8,1.07,-64.0);
-      block(-44.8,-64.0,1.5,1.9,'table');
-      furn(['pendant',1.05,0.26],-44.8,3.41,-64.0,0,{index:false});
+      furn(['tableSetting',0.85],diningX,1.07,-64.0);
+      block(diningX,-64.0,1.5,1.9,'table');
+      furn(['pendant',1.05,0.26],diningX,3.41,-64.0,0,{index:false});
       // Kitchen: fitted run along the back wall and an island with counter stools.
-      furn(['kitchenRun',4.4],-42.55,0.31,-71.44,180);
-      block(-42.55,-71.44,4.4,0.62,'counter');
-      furn(['island',3.2,0.8],-43.0,0.31,-69.9,180);
-      block(-43.0,-69.9,3.2,0.8,'counter');
-      for (const x of [-44.0,-42.9]) {
+      furn(['kitchenRun',4.4],lx+3.95,0.31,-71.44,180);
+      block(lx+3.95,-71.44,4.4,0.62,'counter');
+      furn(['island',3.2,0.8],lx+3.5,0.31,-69.9,180);
+      block(lx+3.5,-69.9,3.2,0.8,'counter');
+      for (const x of [lx+2.5,lx+3.6]) {
         furn(['barStool',1,0.58],x,0.31,-68.95,0);
         block(x,-68.95,0.42,0.42,'stool');
       }
@@ -2137,52 +2143,56 @@
         furn('tableLamp',lx+s*1.45,4.5,-69.82);
       }
       furn(['bench',1.5,0.42],lx,3.89,-67.45);
-      furn(['wardrobe',2.0,2.3,0.6],-51.95,3.89,-68.4,-90);
-      furn('armchair',-50.7,3.89,-62.3,180,{mats:{upholstery:'fabricSand',pillow:'fabricTeal'}});
-      furn(['cafeTable',0.25,0.5],-49.75,3.89,-62.2);
-      furn(['desk',1.2,0.55],-41.05,3.89,-69.6,90);
-      chair(-41.85,3.89,-69.6,-90,'fabricTeal');
-      furn('tableLamp',-41.05,4.65,-70.0);
-      for (const x of [-51.7,-46.65]) furn(['curtain',0.9,2.55],x,3.89,-61.28);
+      const wardrobe=lx-5.45, reading=lx-4.2, sideTable=lx-3.25, writing=lx+5.45, seat=lx+4.65;
+      furn(['wardrobe',2.0,2.3,0.6],wardrobe,3.89,-68.4,-90);
+      furn('armchair',reading,3.89,-62.3,180,{mats:{upholstery:'fabricSand',pillow:'fabricTeal'}});
+      furn(['cafeTable',0.25,0.5],sideTable,3.89,-62.2);
+      furn(['desk',1.2,0.55],writing,3.89,-69.6,90);
+      chair(seat,3.89,-69.6,-90,'fabricTeal');
+      furn('tableLamp',writing,4.65,-70.0);
+      for (const x of [lx-5.2,lx-0.15]) furn(['curtain',0.9,2.55],x,3.89,-61.28);
       model('lounger',lx+2.2,0.37,-58.8,0);
       block(lx+2.2,-58.8,0.71,1.95,'lounger');
-      for (const [x,z] of [[-52.6,-58.2],[-40.4,-58.2]]) planter(x,z,0.37);
+      for (const x of [lx-6.1,lx+6.1]) {
+        box('stoneDark',x,0.185,-58.2,0.8,0.37,0.8);  // pots sit beyond the raised deck
+        planter(x,-58.2,0.37);
+      }
       light(lx,3.0,-62.5,16);
       // Upper level colliders (apply only to a guest whose body reaches above 3 m).
       const up=(x,z,w,d,tag)=>levelBlock(x,z,w,d,tag,3,9);
       up(lx,-71.4,12.2,0.3,'wall');
       for (const s of sides) up(lx+s*5.9,-66.2,0.3,10.4,'wall');
-      up(-49.1,-61.0,6.4,0.2,'glass');
-      up(-42.525,-61.0,3.65,0.2,'glass');
+      up(lx-2.6,-61.0,6.4,0.2,'glass');
+      up(lx+3.975,-61.0,3.65,0.2,'glass');
       up(lx,-68.85,2.3,2.3,'bed');
       for (const s of sides) up(lx+s*1.45,-69.78,0.6,0.45,'table');
       up(lx,-67.45,1.5,0.42,'bench');
-      up(-51.95,-68.4,0.6,2.0,'cabinet');
-      up(-50.7,-62.3,0.85,0.85,'chair');
-      up(-49.75,-62.2,0.5,0.5,'table');
-      up(-41.05,-69.6,0.55,1.2,'desk');
-      up(-41.85,-69.6,0.5,0.5,'chair');
-      for (const x of [-48.6,-43.75]) up(x,-58.5,0.72,0.72,'chair');
+      up(wardrobe,-68.4,0.6,2.0,'cabinet');
+      up(reading,-62.3,0.85,0.85,'chair');
+      up(sideTable,-62.2,0.5,0.5,'table');
+      up(writing,-69.6,0.55,1.2,'desk');
+      up(seat,-69.6,0.5,0.5,'chair');
+      for (const x of balconyChairs) up(x,-58.5,0.72,0.72,'chair');
       up(lx,-58.4,0.6,0.6,'table');
       up(lx,-57.65,10.4,0.15,'rail');
       for (const s of sides) up(lx+s*5.1,-59.3,0.15,3.4,'rail');
-      for (const x of [-50.5,-42.5]) up(x,-58.2,0.8,0.8,'pot');
+      for (const x of balconyPots) up(x,-58.2,0.8,0.8,'pot');
       up(lx,-58.3,0.9,0.65,'table');
       light(lx,6.2,-66.5,12,'#ffe6bd');
 
-      box('signBoard',-38,2.4,-60.2,3.2,0.7,0.1);
-
-      signFrame(-38,2.4,-60.2,3.2,0.7,0.1);
-      sign('signVillas',-38,2.4,-60.12,3.0,0.586);   // true 5.12:1 artwork proportion
-      for (const s of sides) box('woodDark',-38+s*1.6,1.2,-60.2,0.12,2.4,0.12);
-      infoBoard('villas',-38,0.06,-59.6,0);
+      const signX=R.getFacility('villas').marker.x;
+      box('signBoard',signX,2.4,-60.2,3.2,0.7,0.1);
+      signFrame(signX,2.4,-60.2,3.2,0.7,0.1);
+      sign('signVillas',signX,2.4,-60.12,3.0,0.586);   // true 5.12:1 artwork proportion
+      for (const s of sides) box('woodDark',signX+s*1.6,1.2,-60.2,0.12,2.4,0.12);
+      infoBoard('villas',signX,0,-59.6,0);
       for (const [x,z,size] of [[-38.0,-65.5,0.75],[-20.8,-63.0,0.9],[-54.8,-73.2,0.85],[-22.0,-73.5,0.85],[-38.0,-74.0,0.9]]) {
         model('palm',x,0,z,Math.round(x+z),size);
         block(x,z,0.55,0.55,'palm');
         foliage(x+0.3,z,0.72*size);
       }
       flowerStrip(-34.0,-57.6,2,0,0.6);
-      flowerStrip(-42.0,-57.6,2,0,0.6);
+      flowerStrip(lx-7.65,-57.6,2,0,0.6);
     }
     /*
      * Stage G4: the Conference Centre's contemporary civic envelope (from conference()).
@@ -2649,8 +2659,8 @@
       streetLamp(2.5,-10);
       for (const z of [-6,-20,-34,-48]) streetLamp(-15.5,z);   // villa walk
       streetLamp(-20.2,-57.2);      // villa forecourt
-      streetLamp(-43.55,-52.45);    // between the villa sign and the Lagoon approach
-      streetLamp(-54.6,-57.2);
+      streetLamp(-0.6,-52.45);      // keep the entire glow pool west of x=5
+      streetLamp(-11.95,-57.2);
       streetLamp(35.6,-9.5);        // conference walk
       streetLamp(40.4,-14.3);       // clear of the conference information board
       streetLamp(-21.5,-27.4);      // fitness walk

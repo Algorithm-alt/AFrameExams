@@ -238,7 +238,7 @@ async function run(browser) {
     const entrances=await page.evaluate(()=>Resort.getFacility('villas').entrances);
     for(const [id,x,z,yaw,pitch] of [
       ['reception',-5.6,40,-0.34,0.15],['pool',17.1,13.1,-0.63,-0.1],['garden',0,-5,0,0.04],
-      ['dining',-29,18.2,0,0.1],['villas',-39.5,-48.0,-0.06,0.15],
+      ['dining',-29,18.2,0,0.1],['villas',-16.3,-39.8,0.015,0.13],
       ['conference',38,-16.0,0,0.11],['fitness',-35.5,-20.0,0.04,0.09],
       ...Object.entries(entrances).map(([key,v])=>['villa-'+key,v.x,v.z,v.yaw,v.pitch]),
     ]) {
@@ -611,9 +611,9 @@ async function run(browser) {
   await pick('[facility-info="facility: pool"]');
   assert.equal(await page.$eval('#info-title',el=>el.textContent),'Pool & Poolside');
   await click('#info-panel .dismiss');
-  await page.evaluate(()=>Resort.navigation.applyView({x:-46.5,z:-56.8}));
+  await page.evaluate(()=>Resort.navigation.applyView({x:-3,z:-56.8}));
   await frame(); await page.keyboard.press('e');
-  await page.waitForFunction(()=>!Resort.navigation.collides(-46.5,-60),{timeout:5000});
+  await page.waitForFunction(()=>!Resort.navigation.collides(-3,-60),{timeout:5000});
   await page.keyboard.press('v'); await frame();
   await page.evaluate(()=>Resort.navigation.applyView({x:-29,z:18.5,yaw:0,pitch:.11}));
   await frame(); await pick('[data-marker="dining"]');
@@ -627,7 +627,7 @@ async function run(browser) {
   }
   for (const [id,title,x,z,yaw,pitch] of [
     ['dining','Restaurant',-29,18.5,0,0.11],
-    ['villas','Luxury Villas',-38,-51.5,0,0.16],
+    ['villas','Luxury Villas',-16.3,-39.8,0.015,0.13],
     ['conference','Conference Centre',38,-17.0,0,0.1],
     ['fitness','Fitness Centre',-35.5,-21.0,0.04,0.09],
   ]) {
@@ -672,30 +672,30 @@ async function run(browser) {
       else {w.keys.KeyW=false; const p=rig.object3D.position; resolve({x:p.x,y:p.y,z:p.z,low});}
     })();
   }),yaw,ms);
-  await page.evaluate(()=>Resort.navigation.applyView({x:-41.65,z:-68.6,yaw:Math.PI}));
+  await page.evaluate(()=>Resort.navigation.applyView({x:1.85,z:-68.6,yaw:Math.PI}));
   await frame();
   const climbed=await route(Math.PI,4500);
   assert(Math.abs(climbed.y-3.89)<.001 && climbed.z>-62.4,`Stairs lead to the upper landing: ${JSON.stringify(climbed)}`);
   const landing=await route(Math.PI/2,1500);
-  assert(landing.x<-43.2 && Math.abs(landing.y-3.89)<.001,'Landing opens into the upstairs bedroom');
-  await page.evaluate(()=>{const p=document.querySelector('#camera-rig').object3D.position; p.x=-45.1; p.z=-63;});
+  assert(landing.x<0.3 && Math.abs(landing.y-3.89)<.001,'Landing opens into the upstairs bedroom');
+  await page.evaluate(()=>{const p=document.querySelector('#camera-rig').object3D.position; p.x=-1.6; p.z=-63;});
   const balcony=await route(Math.PI,2500);
   assert(balcony.z>-60.2 && Math.abs(balcony.y-3.88)<.001 && balcony.z<-57.8,'Balcony reachable through the doorway, rail holds');
   await snapshot('lagoon-balcony');
-  await page.evaluate(()=>{const p=document.querySelector('#camera-rig').object3D.position; p.x=-41.65; p.z=-61.7;});
+  await page.evaluate(()=>{const p=document.querySelector('#camera-rig').object3D.position; p.x=1.85; p.z=-61.7;});
   const descended=await route(0,4500);
   assert(Math.abs(descended.y-.31)<.001 && descended.z<-67.5,'Walk back down to the ground floor');
   // Ground floor under the upper level: the guest stays on the ground, and the
   // balustrade stops a side entry onto the stairs.
-  await page.evaluate(()=>Resort.navigation.applyView({x:-43.4,z:-64.5,yaw:-Math.PI/2}));
+  await page.evaluate(()=>Resort.navigation.applyView({x:0.1,z:-64.5,yaw:-Math.PI/2}));
   const side=await route(-Math.PI/2,1500);
-  assert(side.x<-43.0 && Math.abs(side.y-.31)<.001,'Stair balustrade blocks a side entry');
+  assert(side.x<0.5 && Math.abs(side.y-.31)<.001,'Stair balustrade blocks a side entry');
   const levels=await page.evaluate(()=>({
-    upstairsIgnoresGround:!Resort.navigation.collides(-43.0,-70.2,undefined,3.89),
-    groundCounter:Resort.navigation.collides(-43.0,-70.2,undefined,.31),
-    groundIgnoresBed:!Resort.navigation.collides(-46.5,-68.6,undefined,.31),
-    upstairsBed:Resort.navigation.collides(-46.5,-68.6,undefined,3.89),
-    floorBelow:Resort.player.groundAt(-46.5,-66,.31), floorAbove:Resort.player.groundAt(-46.5,-66,3.89),
+    upstairsIgnoresGround:!Resort.navigation.collides(0.5,-70.2,undefined,3.89),
+    groundCounter:Resort.navigation.collides(0.5,-70.2,undefined,.31),
+    groundIgnoresBed:!Resort.navigation.collides(-3,-68.6,undefined,.31),
+    upstairsBed:Resort.navigation.collides(-3,-68.6,undefined,3.89),
+    floorBelow:Resort.player.groundAt(-3,-66,.31), floorAbove:Resort.player.groundAt(-3,-66,3.89),
   }));
   console.log('Lagoon Villa levels:',levels);
   assert(levels.upstairsIgnoresGround && levels.groundCounter && levels.groundIgnoresBed && levels.upstairsBed,'Colliders apply per level');
@@ -804,7 +804,7 @@ async function run(browser) {
   assert(fpPost.z>-19.5 && fpPost.speed===0,'First-person lamp post collision');
   assert(fpGraze.z<-20.8 && Math.abs(fpGraze.x+15.03)<.2 && collisions.grazeSpeedMin>1.5,'Corner assist eases past an edge without stopping');
   // Stairs in first person: the eye eases over each 0.2 m tread instead of popping.
-  await place(-41.65,-68.6,Math.PI); await still();
+  await place(1.85,-68.6,Math.PI); await still();
   const climb=await fp(['KeyW'],4500);
   let feetStep=0, eyeStep=0;
   climb.slice(1).forEach((p,i)=>{feetStep=Math.max(feetStep,Math.abs(p.y-climb[i].y)); eyeStep=Math.max(eyeStep,Math.abs(p.cy-climb[i].cy));});
@@ -949,7 +949,7 @@ async function run(browser) {
     cam.zoom=zoom0;
     res.effectsOff={first:fxFirst,thirdOn:fxThirdOn,thirdOff:fxThirdOff,landing:fxLanding};
     // Stairs: the eye eases over each 0.2 m tread while the feet step.
-    prep({x:-41.65,z:-68.6,yaw:Math.PI,bob:false}); s=sim(['KeyW'],4500);
+    prep({x:1.85,z:-68.6,yaw:Math.PI,bob:false}); s=sim(['KeyW'],4500);
     let feetStep=0,eyeStep=0;
     for(let i=1;i<s.length;i++){feetStep=Math.max(feetStep,Math.abs(s[i].y-s[i-1].y)); eyeStep=Math.max(eyeStep,Math.abs(s[i].cy-s[i-1].cy));}
     res.stairs={top:r3(s.at(-1).y),feetStep:r3(feetStep),eyeStep:r3(eyeStep),eyeMinAbove:r3(Math.min(...s.map(a=>a.eyeAbove)))};

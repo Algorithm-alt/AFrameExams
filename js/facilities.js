@@ -160,12 +160,17 @@
         { label: 'Check-out', value: 'Until 12:00' },
         { label: 'Included', value: 'Concierge & breakfast' },
       ],
-      view: { x: -38, z: -51.5, yaw: 0, pitch: 0.16 },
+      get view() {
+        // On a narrow screen, frame the Lagoon facade and shared marker together.
+        return window.matchMedia('(orientation: portrait)').matches
+          ? { x: -16.75, z: -37.2, yaw: -0.475, pitch: 0.12 }
+          : { x: -16.3, z: -39.8, yaw: 0.015, pitch: 0.13 };
+      },
       entrances: {
         garden: { x: -29.5, z: -55.2, yaw: 0, pitch: 0.12 },
-        lagoon: { x: -46.5, z: -54.2, yaw: 0, pitch: 0.18 },
+        lagoon: { x: -3, z: -54.2, yaw: 0, pitch: 0.18 },
       },
-      marker: { x: -38, y: 3.4, z: -57.3 },
+      marker: { x: -12.8, y: 4.15, z: -56.9 },
       image: 'assets/images/facility-villas.jpg',
     },
 

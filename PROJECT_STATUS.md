@@ -1,6 +1,36 @@
 # Project Status — ALGORITHM OASIS RESORT
 
-**Current build: 4.9.1** (28 December 2026). Checked locally at `http://localhost/Examination/` using XAMPP Apache and headless Chrome. No release or deployment has started.
+**Current build: 4.9.2** (28 December 2026). Checked locally at `http://localhost/Examination/` using XAMPP Apache and headless Chrome. No release or deployment has started.
+
+## Stage 2A — Lagoon Villa relocation (28 December 2026, build 4.9.2)
+
+- **Building:** Lagoon Villa moved 43.5 m east from (−46.5, −66) to (−3, −66). Its X coordinates now follow `lx`, including the front mullions, stairwell, slab splits, furniture, lights and collision geometry. The roof fascia spans x −10.565 to 4.565. Two recessed stone plinths support the planters outside the deck, and a recessed base closes the gap under the deck. These three boxes use existing instanced stone. The Garden Villa and its entrance remain in place.
+- **Approach:** the 3.2 m crosswalk at z −55 now spans x −36.5 to 4.5, connected to the original path at x −17.4. The Lagoon entrance spur is 2.8 m wide. The two low lanterns moved to (−5.05, −53.2) and (−9.5, −53.2); street lamps and their glow pools moved to (−0.6, −52.45) and (−11.95, −57.2). The four- and two-plant borders are west of the entrance at (−7, −52.6) and (−10.65, −57.6).
+- **Arrivals:** the shared sign, posts and information board are at x −12.8, with the marker at (−12.8, 4.15, −56.9). The landscape view at (−16.3, −39.8) shows both façades. Portrait screens use (−16.75, −37.2) facing Lagoon Villa. The two “Explore in 3D” destinations are (−29.5, −55.2) and (−3, −54.2); the guided tour visits the shared view at stop five. The preview preset and marker test use the landscape view. `--capture` was not run; website preview images still show the previous layout.
+- **Old plot:** the audit rectangle x −54.1…−38.9, z −73.1…−57.4 contains field, lawn, portions of the three retained palms at (−54.8, −73.2), (−38, −65.5) and (−38, −74), and three base fronds by the western palm. Both privacy hedges and the three trunk colliders remain outside the rectangle. No other site geometry, walking colliders, doors, indexed bounds, floors, lights or light pools intersect it. Four fixed-step walks crossed the plot in opposite directions along both axes at y = 0.
+- **Stage 2B reserve:** one existing boundary tree at x ≈ 19.568 had a 4.7 m crown reaching z ≈ −73.59. Its centre moved from z ≈ −78.29 to −80. The rendered crown and drone bounds now clear x 5…30, z −75…−56. This area remains lawn. No lagoon or new garden was built.
+- **Movement and geometry:** compared generated transforms with 4.9.1, including 118 furniture parts, 58 hidden index boxes (four roof bands), 49 walking colliders and 21 explicit walking surfaces. The door opened to −100° and closed with collision restored. The 1.2 m route passes between the kitchen stools and stair rail at z −68.12. The guest climbed to 3.89 m, crossed to the 3.88 m balcony and returned downstairs to 0.31 m without losing floor contact. At 2 m altitude the drone stopped at z −59.36 in front of the closed villa and crossed the old site to z −74.11 without a hit. A vertical descent stopped above the new roof at y 8.12 m and passed below the old roof height on the vacated site.
+- **QA scope:** all 17 changes in `tools/qa.js` are numeric coordinates. The preview and marker rows match the desktop preset; every other changed value is the original X plus 43.5 m. The 19 local scripts and styles load at `v=4.9.2`. The two browser capture sizes refer to the 3D canvas, with the HUD excluded.
+- **QA result:** `node tools/qa.js` passed on run 3 at `http://localhost/Examination/`, including both villa links, stairs, balcony, guided stops, drone, mobile controls and 24 street lamps with 24 glow pools. Runs 1 and 2 stopped before scene load at the existing slideshow crossfade check (`tools/qa.js:134`, `0s` instead of `1.2s`). No timings or assertions were changed. `node --check` passed for all three edited scripts.
+
+### Stage 2A renderer measurements
+
+Reviewed 43 matched pairs at 14:00 or 21:00, with identical lens matrices, fields of view, viewport sizes and clock times. Chrome / SwiftShader, single frames at 1440 × 855 or 390 × 844. The table compares **the same camera positions** in both builds; the main view uses its new position in both. The original 4.9.1 desktop arrival measured 107 / 237,559 (third person) and 106 / 232,119 (first person). All four new main views meet the 150-call / 300,000-triangle caps. Aerial rendering adds only the 36 triangles of the three supports. The renderer still uses 39 programs. Point lights remain at 15 and static walking colliders at 314.
+
+| View | Draw calls 4.9.1 → 4.9.2 | Triangles 4.9.1 → 4.9.2 |
+| --- | ---: | ---: |
+| Aerial day | 343 → 343 | 459,509 → 459,545 |
+| Aerial night | 347 → 347 | 463,649 → 463,685 |
+| Main villas, desktop third | 111 → 119 | 254,493 → 256,051 |
+| Main villas, desktop first | 102 → 111 | 237,737 → 239,303 |
+| Main villas, phone third | 72 → 101 | 204,383 → 249,143 |
+| Main villas, phone first | 61 → 90 | 187,457 → 232,217 |
+| Old plot | 98 → 75 | 229,433 → 216,905 |
+| Pool, third | 168 → 187 | 315,873 → 324,061 |
+| Conference, third | 94 → 113 | 242,185 → 267,963 |
+| Conference, first | 100 → 116 | 260,165 → 262,561 |
+
+**Visibility exceptions to 5%:** Lagoon Villa now appears behind the left-hand pool palms and to the left of the conference hall. Pool third-person calls rose 11.31%. Conference calls rose 20.21% in third person and 16% in first person; third-person triangles rose 10.64%. Eight fixed cameras now look at or into the building where they previously saw lawn: the new plot, both Lagoon entrance perspectives, villa walk, night approach, deck, east planter and stairs. These also exceeded 5% in at least one metric. Comparing the Lagoon entrance in each building location, calls and triangles both fell (93 / 232,265 → 85 / 226,911 third; 85 / 224,039 → 82 / 221,457 first). All remaining comparisons stayed within 5%.
 
 ## Stage 1 — Visible fixes (28 December 2026, build 4.9.1)
 
