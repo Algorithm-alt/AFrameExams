@@ -1,6 +1,39 @@
 # Project Status — ALGORITHM OASIS RESORT
 
-**Current build: 4.9.2** (28 December 2026). Checked locally at `http://localhost/Examination/` using XAMPP Apache and headless Chrome. No release or deployment has started.
+**Current build: 4.9.3** (28 December 2026). Checked locally at `http://localhost/Examination/` using XAMPP Apache and headless Chrome. No release or deployment has started.
+
+## Stage 2B — Lagoon and Garden Villa private garden (28 December 2026, build 4.9.3)
+
+- **QA fix:** the normal-motion slideshow check (`tools/qa.js:134`) reads the transition from `.slides .selected` instead of the first `.slides img`, which carries `transition: none` while it is the leaving slide. The expected `1.2s` is unchanged. Six repeated runs from all three starting slides passed; in two of them the first image was the leaving slide and reported `0s`.
+- **Lagoon** (x 7.4–27.4, z −72.5 to −58.5): one smooth closed Catmull-Rom outline with two northern coves. The lawn slabs are not cut. A vertex-coloured bed sits at 0.045 m, darker towards the centre and sandy at the edge, and the water at 0.105 m. A bank ring rises to 0.12–0.19 m over the water's edge and slopes down through the lawn, so no edge shows. The water uses the pool's own `water` material object (one shared animated texture, no second `water-animation`), with UVs at the pool's 22 × 11 m density. Ten boulder groups of different weights, small stones between them and short open stretches of sandy bank make up the rim, which stays low on the villa side. Reeds grow through two rimless gaps (north and east), and three lily-pad clusters float on the water. Stones (112), reeds (48 tufts) and lily pads (38) are instanced and tinted per instance.
+- **Arrival and boardwalk:** the villa path continues from (4.5, −55) at its own height and in the same paving, narrowing from 3.2 m to 2 m and curving north-east to the shore, with layered planting on both sides. A stone step (0.175 m) leads onto a 2 m gangway and a 7.3 × 5 m platform at 0.30 m with thin posts and two rope lines (0.36 and 0.73 m above the deck). Two loungers face north over open water either side of a small table. Four post lanterns use the existing `lantern` material. Clear widths around the platform furniture are at least 1.3 m.
+- **Shore colliders:** 12 overlapping boxes, fitted offline to the outline. Every point of open water is within 0.32 m of a box (inside the 0.38 m guest radius), and no box reaches more than 0.48 m beyond the water's edge, into the stone rim. Walking at the lagoon from each side stops the guest 0.13–0.25 m outside the water. The platform rails close the deck over the water.
+- **Private garden** (former Lagoon Villa plot): a 10.1 × 10.2 m paved terrace (top 0.06 m) with a raised plunge pool: 6 × 3 m of water at 0.40 m inside 0.4 m stone walls and a coping at 0.50 m, on a tiled floor, with lanterns on its corners. Two loungers face the pool under a parasol. Clear widths: 1.28 m from the coping to the loungers' feet, 1.31 m to the pergola deck, 1.36 m and 1.86 m to the terrace's west and east edges, and 1.35 m between each lounger and the parasol. A 6.5 × 4.2 m timber pergola deck (0.12 m) has four posts, beams, open rafters, a pendant lantern and a daybed. Eleven stepping stones run from the west end of the villa walk to the terrace's south-east corner between two low lanterns, well clear of the palm at (−38, −65.5). A 9.6 m, 1.45 m high slatted screen faces the walk, planted on both sides, with low layered planting along the east edge, the west hedge and the pergola. Both hedges and all three palms are unchanged. The pool is one collider matching its coping.
+- **Furniture and batching:** new merged kits `lounger` (the proportions of `lounger.glb`) and `daybed` in `js/furniture.js`. The lagoon and garden share one zone, so all their furniture draws in one timber and one fabric mesh, and both water surfaces form one mesh. Everything else uses existing instanced batches. The garden parasol is the existing umbrella model. Shader programs remain 39, point lights 15. Static walking colliders: 314 → 348 (22 lagoon, 12 garden).
+- **Text:** the villas commentary, summary, description and two highlights in `js/facilities.js` mention the lagoon deck and plunge pool. The website's villa cards in `index.html` are unchanged.
+
+### Stage 2B verification
+
+- Fixed-step walks: the full shoreline at 1.12 m from the water in both directions with a 1.2 m clearance probe; path → step → gangway → every platform corner → back; stepping stones → terrace → round the pool → pergola → back. No airborne frames, no clearance contacts. Walking at the lagoon from 4 sides and at the plunge pool from 4 sides and 3 diagonals: the guest is stopped at the rim each time; on the deck, the table, loungers and every rail hold.
+- Drone, about 1.3 m above the water, pitched 27° down, crossing the lagoon (15 m) and the plunge pool (7 m) at 14:00 and 21:00: no collisions and no flicker in 52 frames. At 20 m the 24-bit depth step is about 0.25 mm, against 60 mm between bed and water and 300 mm between pool floor and water.
+- New QA checks after the Lagoon Villa section: lagoon blocks walking from four sides (the guest must reach the rim, within 0.5 m of the water), open water is solid, the boardwalk is walkable to the platform table at 0.30 m with a rail holding the guest, and the plunge pool blocks walking from four sides.
+
+### Stage 2B renderer measurements
+
+Chrome / SwiftShader, single frames at 1440 × 855 (phone 390 × 844), identical poses, lenses, aspect ratios and clock times in both builds (46 matched pairs, plus 10 new garden and lounger views).
+
+| View | Calls 4.9.2 → 4.9.3 | Triangles 4.9.2 → 4.9.3 | Limit |
+| --- | ---: | ---: | ---: |
+| Aerial day | 343 → 352 | 459,545 → 478,469 | 360 / 485,000 |
+| Aerial night | 347 → 356 | 463,685 → 482,609 | 360 / 485,000 |
+| Main villas, desktop third | 119 → 129 | 256,051 → 274,819 | 150 / 300,000 |
+| Main villas, desktop first | 111 → 121 | 239,303 → 258,071 | 150 / 300,000 |
+| Main villas, phone third | 101 → 111 | 249,143 → 267,911 | 150 / 300,000 |
+| Main villas, phone first | 90 → 100 | 232,217 → 250,985 | 150 / 300,000 |
+
+**Views above 5%:** 38 of the 46 matched views rose by more than 5% in calls or triangles; the aerial views, both low drone views, reception and dining stayed within 5%. Every view adds 5–14 calls and 12,900–22,600 triangles, wherever it is. Instrumenting the dining, fitness, pool, reception and conference views showed why: (1) the new lagoon and garden meshes lie inside those frusta, behind buildings, and are drawn because the renderer culls by frustum only; (2) the stones and both merged furniture meshes cast sun shadows, and the sun's shadow pass covers the whole site; (3) an instanced batch reports the triangles of all its instances whenever any one is visible, so new instances in the existing box and planting batches count in nearly every view. The views at or around the gardens rise the most (platform +29% calls, the lagoon approach and boardwalk +18–19%, balcony +13%). The aerial views stay within 3% of calls and 4.1% of triangles. Shader programs stay at 39 in all 56 captures.
+
+- **QA result:** `node tools/qa.js` passed at `http://localhost/Examination/`, including the new lagoon, boardwalk and plunge-pool checks. An earlier run stopped at the new platform-rail check: 1.5 s of third-person walking did not reach the rail. The new walks now run for 3 s and must also reach the edge. No existing assertion or timing changed. `node --check` passed for every edited script. `--capture` was not run, so the website preview images are unchanged.
 
 ## Stage 2A — Lagoon Villa relocation (28 December 2026, build 4.9.2)
 

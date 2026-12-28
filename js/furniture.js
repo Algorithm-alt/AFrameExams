@@ -188,6 +188,36 @@
     return { mats: { frame: 'teak', cushion: 'fabricIvory' }, slots: { frame, cushion } };
   };
 
+  // Sun lounger (head at -z), the proportions of assets/models/lounger.glb (0.71 x 1.95 m):
+  // teak legs, rails and slats, an ivory seat cushion, a raised back and a towel roll.
+  // As merged furniture it shares its finishes' draw calls with the rest of the zone.
+  K.lounger = () => {
+    const frame = [], cushion = [], towel = [], bt = 55, n = 0.06 * Math.cos(bt * rad), m = 0.06 * Math.sin(bt * rad);
+    for (const z of [-0.86, 0.88]) for (const s of sides) frame.push(P.box(0.07, 0.28, 0.07, s * 0.3, 0.14, z));
+    for (const s of sides) frame.push(P.box(0.07, 0.08, 1.9, s * 0.32, 0.31, 0.02), P.box(0.05, 0.05, 0.44, s * 0.33, 0.46, -0.34));
+    for (let i = 0; i < 5; i++) frame.push(P.box(0.62, 0.035, 0.1, 0, 0.34, -0.8 + i * 0.4));
+    frame.push(P.box(0.66, 0.055, 0.86, 0, 0.75, -0.54, bt));
+    cushion.push(P.rbox(0.59, 0.085, 1.22, 0.03, 0, 0.405, 0.36));
+    cushion.push(P.rbox(0.59, 0.075, 0.8, 0.03, 0, 0.75 + n, -0.54 + m, bt));
+    cushion.push(P.rbox(0.52, 0.085, 0.26, 0.035, 0, 0.96 + n, -0.68 + m, bt + 8));
+    towel.push(P.cyl(0.075, 0.075, 0.46, 0, 0.75 + 0.43 * Math.sin(bt * rad) + 0.12, -0.54 - 0.43 * Math.cos(bt * rad), 10, 0, 0, 90));
+    return { mats: { frame: 'teak', cushion: 'fabricIvory', towel: 'towelTeal' }, loose: ['towel'], slots: { frame, cushion, towel } };
+  };
+
+  // Outdoor daybed (back at -z): a teak plinth on block feet with a back rail and low
+  // arms, a deep mattress, a bolster against the back and two scatter cushions.
+  K.daybed = (w = 2.0, d = 1.4) => {
+    const frame = [], mattress = [], pillow = [];
+    for (const sx of sides) for (const sz of sides) frame.push(P.box(0.1, 0.12, 0.1, sx * (w / 2 - 0.08), 0.06, sz * (d / 2 - 0.08)));
+    frame.push(P.rbox(w, 0.16, d, 0.02, 0, 0.2, 0));
+    frame.push(P.rbox(w, 0.42, 0.07, 0.02, 0, 0.49, -d / 2 + 0.035));
+    for (const s of sides) frame.push(P.rbox(0.07, 0.24, d - 0.07, 0.02, s * (w / 2 - 0.035), 0.4, 0.035));
+    mattress.push(P.rbox(w - 0.14, 0.14, d - 0.12, 0.05, 0, 0.35, 0.025));
+    mattress.push(P.rbox(w - 0.2, 0.3, 0.18, 0.08, 0, 0.55, -d / 2 + 0.17, -8));
+    for (const s of sides) pillow.push(P.rbox(0.44, 0.36, 0.12, 0.06, s * 0.45, 0.58, -d / 2 + 0.34, -14, s * 8));
+    return { mats: { frame: 'teak', mattress: 'fabricIvory', pillow: 'fabricTeal' }, loose: ['pillow'], slots: { frame, mattress, pillow } };
+  };
+
   // Bar stool: splayed legs, brass foot ring, upholstered round seat, optional low back.
   // `h` is the height of the seat base (seat top = h + 0.08).
   K.barStool = (back = 1, h = 0.74) => {

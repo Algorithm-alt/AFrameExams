@@ -131,7 +131,7 @@ async function run(browser) {
   assert(heldSlide===beforeSlide && slideReduce==='0s','Reduced motion stops the slideshow autoplay and crossfade');
   await page.emulateMediaFeatures([{name:'prefers-reduced-motion',value:'no-preference'}]);
   await page.waitForFunction(n=>Number(document.querySelector('#current-slide').textContent)===n,{timeout:5000},beforeSlide%3+1);
-  assert.equal(await page.$eval('.slides img',el=>getComputedStyle(el).transitionDuration),'1.2s','Slideshow crossfade returns with normal motion');
+  assert.equal(await page.$eval('.slides .selected',el=>getComputedStyle(el).transitionDuration),'1.2s','Slideshow crossfade returns with normal motion');
   console.log('Slideshow autoplay follows the reduced-motion preference OK');
   await click('header [data-help]');
   await click('#help-modal .dismiss');
@@ -701,6 +701,35 @@ async function run(browser) {
   assert(levels.upstairsIgnoresGround && levels.groundCounter && levels.groundIgnoresBed && levels.upstairsBed,'Colliders apply per level');
   assert(Math.abs(levels.floorBelow-.31)<.02 && levels.floorAbove===3.89,'Floors resolve per level');
   console.log('Lagoon Villa staircase, upper floor, balcony and level-aware collisions OK');
+
+  // ---- Stage 2B: the lagoon and its boardwalk, and the Garden Villa plunge pool ----
+  const walkFrom=async(x,z,yaw,ms)=>{
+    await page.evaluate(v=>Resort.navigation.applyView(v),{x,z,yaw,pitch:0});
+    await frame();
+    return route(yaw,ms);
+  };
+  // Walking straight at the lagoon from each side stops on the bank, at lawn level:
+  // the guest reaches the stone rim (within 0.5 m of the water) and goes no further.
+  const shore={west:await walkFrom(5,-65,-Math.PI/2,3000),east:await walkFrom(29.5,-66,Math.PI/2,3000),
+    north:await walkFrom(12,-74.5,Math.PI,3000),south:await walkFrom(11,-57,0,3000)};
+  console.log('Lagoon shore:',Object.fromEntries(Object.entries(shore).map(([k,v])=>[k,[+v.x.toFixed(2),+v.z.toFixed(2),v.y]])));
+  assert(shore.west.x<7.75 && shore.west.x>7.25 && shore.east.x>27.05 && shore.east.x<27.55 &&
+    shore.north.z<-71.9 && shore.north.z>-72.4 && shore.south.z>-59.85 && shore.south.z<-59.35 &&
+    Object.values(shore).every(v=>v.y===0 && v.low===0),'Lagoon blocks walking from every side');
+  assert(await page.evaluate(()=>[[17,-67],[10,-65],[24,-62],[22,-71]].every(([x,z])=>Resort.navigation.collides(x,z))),'Open water is solid');
+  // The path's end steps up onto the boardwalk; the platform holds the guest at 0.30 m.
+  const jetty=await walkFrom(17,-57.2,0,3000);
+  assert(Math.abs(jetty.y-.3)<.001 && jetty.z<-61 && jetty.z>-62.2 && jetty.low>=.05,`Boardwalk is walkable to the table: ${JSON.stringify(jetty)}`);
+  const railEast=await walkFrom(17,-60.6,-Math.PI/2,3000);
+  assert(Math.abs(railEast.y-.3)<.001 && railEast.low>=.3 && railEast.x<20.3 && railEast.x>20.1,`Platform rail holds the guest on the deck: ${JSON.stringify(railEast)}`);
+  // Plunge pool: the raised stone edge stops the guest on all four sides.
+  const plunge={south:await walkFrom(-47.5,-63.2,0,3000),north:await walkFrom(-47.5,-68.8,Math.PI,3000),
+    west:await walkFrom(-53,-66,-Math.PI/2,3000),east:await walkFrom(-42.6,-66,Math.PI/2,3000)};
+  console.log('Plunge pool:',Object.fromEntries(Object.entries(plunge).map(([k,v])=>[k,[+v.x.toFixed(2),+v.z.toFixed(2),v.y]])));
+  assert(plunge.south.z>-64.06 && plunge.south.z<-63.6 && plunge.north.z<-67.94 && plunge.north.z>-68.4 &&
+    plunge.west.x<-50.94 && plunge.west.x>-51.4 && plunge.east.x>-44.06 && plunge.east.x<-43.6 &&
+    Object.values(plunge).every(v=>v.y<=.06),'Plunge pool blocks walking from every side');
+  console.log('Lagoon, boardwalk and plunge pool collisions OK');
 
   // ---- First person: eye, switching, movement, look, bob, collisions, stairs and selection ----
   // Keys are held for simulated time and every rendered frame is sampled in the page.

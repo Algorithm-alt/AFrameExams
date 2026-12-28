@@ -142,14 +142,14 @@
       kicker: 'Private Stays',
       tagline: 'Your own quiet corner of the oasis.',
       commentary:
-        'Two distinct villas line this secluded walk: the thatched Garden Villa with its shaded veranda, and the two-level Lagoon Villa with an upper balcony. Try either timber-and-glass door to step inside.',
+        'Two distinct villas line this secluded walk: the thatched Garden Villa, with a private walled garden and plunge pool to its west, and the two-level Lagoon Villa, whose path leads on to a timber deck over its own lagoon. Try either timber-and-glass door to step inside.',
       summary:
-        'Two distinct private villas — the thatched Garden Villa and the two-level Lagoon Villa — with verandas, balconies and refined interiors.',
+        'Two distinct private villas — the thatched Garden Villa with its own plunge pool, and the two-level Lagoon Villa with a lagoon deck — with verandas, balconies and refined interiors.',
       description:
-        'Set along a secluded northern garden walk, the accommodation pairs tropical craft with modern comfort. The single-storey Garden Villa opens onto a shaded veranda beneath a thatched roof, while the Lagoon Villa rises two levels with a private upper balcony and deep teal roof. Both feature visible living and sleeping areas, timber decks, landscaped surrounds and interactive entrance doors that let you step inside.',
+        'Set along a secluded northern garden walk, the accommodation pairs tropical craft with modern comfort. The single-storey Garden Villa opens onto a shaded veranda beneath a thatched roof; stepping stones lead to its screened private garden, with a stone plunge pool, sun loungers and a pergola daybed. The Lagoon Villa rises two levels with a private upper balcony and deep teal roof, and its planted path continues to a timber deck with loungers over a reed-fringed lagoon. Both feature visible living and sleeping areas, timber decks, landscaped surrounds and interactive entrance doors that let you step inside.',
       highlights: [
-        'Garden Villa: thatched roof, veranda and daybed',
-        'Lagoon Villa: two levels with an upper balcony',
+        'Garden Villa: thatched roof, veranda and a private plunge pool garden',
+        'Lagoon Villa: two levels, an upper balcony and a lagoon deck',
         'Visible interiors with king beds, lounges and warm lighting',
         'Interactive timber-and-glass entrance doors',
         'Private planted gardens and quiet lantern-lit walkway',

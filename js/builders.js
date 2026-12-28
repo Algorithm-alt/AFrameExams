@@ -105,7 +105,7 @@
     const furniture = new Map();
     // Only furniture in the open air casts sun shadows; indoors it sits in the roof's
     // shadow anyway, so casting would just redraw it in the shadow pass.
-    const OUTDOOR = new Set(['pool','garden']);
+    const OUTDOOR = new Set(['pool','garden','villaGardens']);
     function indexBox(mat,x,y,z,w,h,d,yaw=0) {
       const key = 'index:' + mat;
       if (!batches.has(key)) batches.set(key, {shape:'box', mat, hidden:true, matrices: []});
@@ -2194,6 +2194,288 @@
       flowerStrip(-34.0,-57.6,2,0,0.6);
       flowerStrip(lx-7.65,-57.6,2,0,0.6);
     }
+
+    // Site-specific shapes use the same instance colours, materials and precompile
+    // pass as the unit shapes. Water shares the pool's non-instanced shader too.
+    function siteShape(shape,mat,geometry,cast=false) {
+      const batch={shape,mat,geometry,matrices:[],colors:[],noShadow:!cast};
+      batches.set(shape+':'+mat,batch);
+      return (x=0,y=0,z=0,w=1,h=1,d=1,yaw=0,color=0xffffff)=>{
+        mesh(shape,mat,x,y,z,w,h,d,yaw);
+        batch.colors.push(new T.Color(color));
+      };
+    }
+    function surface(pos,indices,colors) {
+      const g=new T.BufferGeometry(), uv=[];
+      // Pool UV density and direction before the shared 7 × 4 normal-map repeat.
+      for(let i=0;i<pos.length;i+=3) uv.push(pos[i]/22,-pos[i+2]/11);
+      g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+      g.setAttribute('uv',new T.Float32BufferAttribute(uv,2));
+      if(colors) g.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+      g.setIndex(indices);
+      g.computeVertexNormals();
+      return g;
+    }
+
+    function lagoon() {
+      let seed=728;
+      const rnd=()=>((seed=seed*16807%2147483647)-1)/2147483646;
+      // Clockwise in plan, with a shallow inlet between the two northern coves.
+      // All rings share the same samples, including the buried edge under the jetty.
+      const curve=new T.CatmullRomCurve3([
+        [7.75,-65],[8.55,-69.1],[12.7,-72.1],[17.8,-70.4],[22.9,-72.05],
+        [26.35,-69.8],[27.15,-66.55],[25.05,-63.15],[24.15,-60.3],
+        [21.2,-59.15],[17,-58.92],[13.6,-59.4],[10,-60.35],[8.95,-63]
+      ].map(([x,z])=>new T.Vector3(x,0,z)),true);
+      const n=112, shore=curve.getSpacedPoints(n).slice(0,n);
+      const GROUPS=[[9,0.5],[25,1],[34,0.75],[44,1],[50,0.65],[64,0.9],[72,1],[79,0.65],[95,0.85],[106,0.55]];
+      const bed=[], colors=[], faces=[], water=[], fan=[];
+      const rock=siteShape('bankRock','stoneDark',new T.IcosahedronGeometry(1),true);
+      const reed=siteShape('rushes','famBloom',rushGeometry());
+      const pad=siteShape('lily','famBloom',lilyGeometry());
+      const gaps=(x,z)=>(z<-71.5 && x>11.6 && x<13.3) || (x>26.4 && z>-67.4 && z<-65.9);
+      const vertex=(x,y,z,c)=>{bed.push(x,y,z); colors.push(...new T.Color(c).toArray());};
+      vertex(17,0.045,-65.5,0x04252b);
+      water.push(17,0.105,-65.5);
+      for(let i=0;i<n;i++) {
+        const {x,z}=shore[i], {x:tx,z:tz}=curve.getTangentAt(i/n);
+        const gap=gaps(x,z), w=0.14+rnd()*0.12, crest=gap?0.122:0.145+rnd()*0.045;
+        // Opaque sand grades into deep teal. The bank rises through the water,
+        // then slopes down through the uncut lawn, including in both reed beds.
+        vertex(17+(x-17)*0.68,0.045,-65.5+(z+65.5)*0.68,0x09353c);
+        vertex(x-tz*0.22,0.045,z+tx*0.22,0xc4b889);
+        vertex(x-tz*0.05,crest,z+tx*0.05,gap?0x645941:0x9e9176);
+        vertex(x+tz*w,-0.02,z-tx*w,gap?0x544935:0x84745c);
+        water.push(x,0.105,z);
+        const j=(i+1)%n, a=1+i*4,b=1+j*4;
+        faces.push(0,b,a);
+        fan.push(0,j+1,i+1);
+        for(let k=0;k<3;k++) faces.push(a+k,b+k,b+k+1,a+k,b+k+1,a+k+1);
+
+        if(z>-60 && x>15.9 && x<18.1) continue;
+        // Boulder groups of different weights (sample, strength), small stones in
+        // between and short open stretches of bank. Low on the villa (west) side.
+        let g=0;
+        for(const [c,k] of GROUPS) {
+          const d=Math.min(Math.abs(i-c),n-Math.abs(i-c));
+          g=Math.max(g,k*Math.exp(-((d/2.1)**2)));
+        }
+        const yaw=Math.atan2(-tz,tx)/rad, tone=[0xfff6dc,0xc8c5be,0xe1d2b4,0xffedd3,0xd8cbb8][i%5];
+        const at=(o,y,w,h,d,turn,c)=>rock(x+tz*o,y,z-tx*o,w,h,d,yaw+turn,c);
+        if(!gap && g>0.28) {
+          const s=g*(0.75+0.25*rnd());
+          at(0.04+0.08*rnd(),0.04,0.26+0.5*s,0.1+0.32*s,0.2+0.32*s,rnd()*40-20,tone);
+          if(rnd()<0.75) at(0.3+0.06*rnd(),0.03,0.16+0.2*s,0.08+0.12*s,0.15+0.14*s,35+rnd()*40,0xd1c1af);
+          if(g>0.6 && rnd()<0.5) at(-0.3,0.05,0.2+0.18*rnd(),0.09+0.06*rnd(),0.18,rnd()*90,0xb9b2a6);
+        } else if(!gap && rnd()<0.55) {
+          at(rnd()*0.12,0.04,0.15+rnd()*0.15,0.07+rnd()*0.06,0.12+rnd()*0.1,rnd()*60,tone);
+        }
+        const group=g>0.5;
+        if(gap || (group && i%3===1) || (x<9 && z<-67 && i%2)) {
+          for(let k=0;k<(gap?4:2);k++) {
+            const r=0.28*rnd()+0.1, h=0.48+rnd()*0.6;
+            reed(x-tz*r+tx*(rnd()-0.5),0.04,z+tx*r+tz*(rnd()-0.5),
+              h,h,h,rnd()*360,[0x638033,0x91a43a,0x476b31][k%3]);
+          }
+        }
+      }
+      siteShape('lagoonBed','famMatte',surface(bed,faces,colors))();
+
+      for(const [cx,cz,count] of [[11.7,-69.3,17],[24.6,-66.2,13],[22.7,-61.4,8]]) {
+        for(let i=0;i<count;i++) {
+          const t=i*2.4,r=0.37*Math.sqrt(i),size=0.14+rnd()*0.12;
+          const x=cx+r*Math.sin(t),z=cz+r*Math.cos(t)*0.78;
+          pad(x,0.124+i%3*0.007,z,size,size,size,rnd()*360,[0x487735,0x68953b,0x87a746][i%3]);
+          if(i%5===1) {
+            ball('flowerPink',x,0.163,z,0.125,1.9);
+            ball('flowerWhite',x,0.188,z,0.084,1.8);
+            ball('flowerGold',x,0.207,z,0.04);
+          }
+        }
+      }
+      lagoonPath();
+      lagoonDeck();
+      lagoonBlocks();
+      return {pos:water,idx:fan};
+    }
+
+    // Stage 2B: the Lagoon Villa's lagoon and the Garden Villa's private garden. Both
+    // water surfaces form one mesh with the pool's own material (one program, one call),
+    // and their furniture shares this zone's merged timber and fabric meshes.
+    function villaGardens() {
+      const water=lagoon();
+      privateGarden(water);
+      siteShape('villaWater','water',surface(water.pos,water.idx))();
+    }
+
+    function lagoonPath() {
+      const path=new T.CubicBezierCurve3(new T.Vector3(4.5,0,-55),new T.Vector3(10,0,-55),
+        new T.Vector3(17,0,-54.8),new T.Vector3(17,0,-58.05));
+      const pos=[], faces=[], steps=48, top=0.0515;
+      let prev;
+      for(let i=0;i<=steps;i++) {
+        const t=i/steps, {x,z}=path.getPoint(t), v=path.getTangent(t);
+        const w=1+0.6*Math.max(0,1-t*4)**2;
+        const edges=sides.map(s=>[x-s*v.z*w,z+s*v.x*w]);
+        for(const [px,pz] of edges) pos.push(px,top,pz,px,-0.005,pz);
+        if(i) {
+          const a=i*4;
+          faces.push(a-4,a-2,a,a,a-2,a+2, a-4,a,a+1,a-4,a+1,a-3, a-2,a-1,a+3,a-2,a+3,a+2);
+          // Short overlapping floor strips follow the bend without one large
+          // rotated bounding box raising the lawn inside the curve.
+          walk(prev[0][0],edges[1][0],edges[0][1],prev[1][1],top);
+        }
+        prev=edges;
+        if(i>2 && i%2===1 && i<46) {
+          for(const s of sides) {
+            if(s<0 && i>34) continue;
+            const d=w+0.51+0.1*Math.sin(i);
+            const px=x-s*v.z*d,pz=z+s*v.x*d;
+            mesh('shrubLow',i%4===1?'shrubDark':'shrubLime',px,0.14,pz,0.55,0.37,0.49,i*71);
+            if(i%6===3) foliage(px,pz,s>0?0.55:0.42);
+            else for(let k=0;k<4;k++) ball(s>0?'flowerCoral':'flowerWhite',
+              px+0.22*Math.cos(k*2.4),0.404+0.04*Math.sin(k),pz+0.18*Math.sin(k*2.4),0.084);
+          }
+        }
+      }
+      siteShape('lagoonWalk','paving',surface(pos,faces))();
+      span('stone',15.95,18.05,0.0875,0.175,-58.55,-58.05);
+      walk(15.95,18.05,-58.55,-58.05,0.175);
+    }
+
+    function lagoonDeck() {
+      const left=13.35,right=20.65,north=-64.95,south=-59.95;
+      // Timber starts at the wet bank. Dark bearers and inset piles below the fascia.
+      for(const [x0,x1,z0,z1] of [[16,18,south,-58.55],[left,right,north,south]]) {
+        span('deckWood',x0,x1,0.26,0.08,z0,z1);
+        span('woodDark',x0+0.03,x1-0.03,0.175,0.09,z0+0.03,z1-0.03);
+        walk(x0,x1,z0,z1,0.3);
+      }
+      function post(x,z,lit) {
+        box('railPost',x,0.57,z,0.075,1.08,0.075);
+        box('rail',x,1.115,z,0.095,0.025,0.095);
+        if(lit) {
+          box('lantern',x,1.22,z,0.14,0.19,0.14);
+          box('woodDark',x,1.33,z,0.18,0.04,0.18);
+        }
+      }
+      function rail(x0,z0,x1,z1) {
+        for(const y of [0.66,1.03]) beam('rail',[x0,y,z0],[x1,y,z1],0.022,0.022);
+        block((x0+x1)/2,(z0+z1)/2,Math.abs(x1-x0)+0.08,Math.abs(z1-z0)+0.08,'jetty');
+      }
+      rail(left,north,right,north);
+      for(let i=1;i<4;i++) post(left+i*(right-left)/4,north,false);
+      for(const s of sides) {
+        const edge=s<0?left:right;
+        for(let i=0;i<=3;i++) post(edge,north+i*5/3,i===3);
+        post(17+s,south,false);
+        post(17+s,-58.55,true);
+        rail(edge,north,edge,south);
+        rail(edge,south,17+s,south);
+        rail(17+s,south,17+s,-58.55);
+        const x=17+s*1.95;
+        furn('lounger',x,0.3,-62.45,180);
+        block(x,-62.45,0.71,1.95,'lounger');
+      }
+      furn(['cafeTable',0.29,0.5],17,0.3,-62.45,0,{mats:{top:'teak',base:'teak'}});
+      block(17,-62.45,0.58,0.58,'table');
+    }
+
+    function lagoonBlocks() {
+      // Twelve overlapping boxes, fitted offline to the water outline: every point of
+      // open water lies within 0.32 m of a box (inside the 0.38 m guest radius), and no
+      // box reaches more than 0.48 m past the water's edge, i.e. into the stone rim.
+      // The platform and gangway stay clear; their rails close them over the water.
+      for (const [x0,x1,z0,z1] of [
+        [8,26.9,-69.1,-64.95],[9.4,26.1,-70.8,-64.95],[10.8,15.3,-71.8,-64.95],[20.4,24.8,-71.8,-64.95],
+        [8,13.35,-69.1,-63.6],[9.1,13.35,-70.5,-60.9],[9.7,13.35,-71,-60],[11.3,16,-59.95,-59.3],
+        [18,23.2,-59.95,-59.2],[20.65,24.5,-71.9,-60],[20.65,25.2,-71.5,-61.9],[20.65,26.3,-70.6,-64.2]
+      ]) block((x0+x1)/2,(z0+z1)/2,+(x1-x0).toFixed(3),+(z1-z0).toFixed(3),'lagoon');
+    }
+
+    /*
+     * Garden Villa's private garden on the former Lagoon Villa plot. All of it stands on
+     * the uncut lawn: a stone-paved terrace (top 0.06 m) with a raised stone plunge pool
+     * (6 x 3 m of water at 0.40 m, coping at 0.50 m), two loungers facing the pool under
+     * a parasol, and a timber pergola deck (0.12 m) with a daybed. Clear walking widths
+     * round the pool: 1.28 m to the loungers' feet, 1.31 m to the pergola deck, 1.36 m
+     * and 1.86 m to the terrace edges. Stepping stones lead from the villa walk; a slatted
+     * screen and layered planting face the walk. The hedges and three palms are unchanged.
+     */
+    function privateGarden(water) {
+      const px=-47.5, pz=-66, hw=3, hd=1.5;
+      box('deck',-47.25,0.03,-64.3,10.1,0.06,10.2);            // x -52.3..-42.2, z -69.4..-59.2
+      for (const s of sides) {
+        box('stone',px,0.25,pz+s*(hd+0.2),2*hw+0.8,0.38,0.4);   // walls 0.06..0.44
+        box('stone',px+s*(hw+0.2),0.25,pz,0.4,0.38,2*hd);
+        box('stone',px,0.47,pz+s*(hd+0.21),2*hw+0.88,0.06,0.44); // coping with a drip edge
+        box('stone',px+s*(hw+0.21),0.47,pz,0.44,0.06,2*hd);
+        for (const t of sides) {                                // lanterns on the corners
+          box('lantern',px+s*(hw+0.22),0.6,pz+t*(hd+0.22),0.17,0.2,0.17);
+          box('woodDark',px+s*(hw+0.22),0.715,pz+t*(hd+0.22),0.21,0.03,0.21);
+        }
+      }
+      box('poolTile',px,0.08,pz,2*hw,0.04,2*hd);
+      const base=water.pos.length/3, ex=hw+0.02, ez=hd+0.02;
+      water.pos.push(px-ex,0.4,pz-ez, px+ex,0.4,pz-ez, px+ex,0.4,pz+ez, px-ex,0.4,pz+ez);
+      water.idx.push(base,base+2,base+1, base,base+3,base+2);
+      block(px,pz,2*hw+0.88,2*hd+0.88,'pool');
+
+      // Loungers face the pool (heads to the south) either side of the parasol.
+      for (const s of sides) {
+        furn('lounger',px+s*1.9,0.06,-61.8,180);
+        block(px+s*1.9,-61.8,0.71,1.95,'lounger');
+      }
+      model('umbrella',px,0.06,-61.3);
+      block(px,-61.3,0.4,0.4,'umbrella');
+
+      // Pergola: four posts on a timber deck, beams and open rafters, a pendant lantern.
+      const [x0,x1,z0,z1]=[-51.75,-45.25,-73.45,-69.25], cx=(x0+x1)/2, cz=(z0+z1)/2;
+      box('deckWood',cx,0.06,cz,x1-x0,0.12,z1-z0);
+      for (const z of [z0+0.3,z1-0.3]) {
+        for (const x of [x0+0.3,x1-0.3]) solid('wood',x,1.42,z,0.15,2.6,0.15,'post');
+        box('woodDark',cx,2.83,z,6.9,0.22,0.12);
+      }
+      for (let i=0;i<13;i++) box('woodLight',x0+0.1+i*0.525,3.0,cz,0.06,0.12,4.4);
+      box('metalDark',cx,2.6,cz-0.25,0.02,0.44,0.02);
+      box('lantern',cx,2.24,cz-0.25,0.24,0.3,0.24);
+      box('woodDark',cx,2.405,cz-0.25,0.3,0.04,0.3);
+      furn('daybed',cx,0.12,-71.6);
+      block(cx,-71.6,2.0,1.4,'bed');
+
+      // Stepping stones from the west end of the villa walk to the terrace's corner,
+      // with two low lanterns on the outside of the bend.
+      const route=new T.CatmullRomCurve3([[-36.9,-55.05],[-38.9,-55.45],[-40.45,-56.75],
+        [-41.15,-58.55],[-42.05,-59.95]].map(([x,z])=>new T.Vector3(x,0,z)));
+      const stones=11;
+      for (let i=0;i<stones;i++) {
+        const t=i/(stones-1), {x,z}=route.getPointAt(t), v=route.getTangentAt(t);
+        box('stone',x,0.02,z,0.66-0.08*(i%2),0.04,0.46+0.05*(i%3),Math.atan2(v.x,v.z)/rad+(i%3-1)*7);
+      }
+      for (const t of [0.28,0.78]) {
+        const {x,z}=route.getPointAt(t), v=route.getTangentAt(t), lx=x+v.z*1.05, lz=z-v.x*1.05;
+        box('woodDark',lx,0.35,lz,0.1,0.7,0.1);
+        box('lantern',lx,0.8,lz,0.16,0.2,0.16);
+        box('woodDark',lx,0.915,lz,0.2,0.03,0.2);
+        block(lx,lz,0.25,0.25,'lantern');
+      }
+
+      // Slatted privacy screen along the walk side, planted on both faces.
+      screen('wood',[-52.3,-58.05],[-42.7,-58.05],0,1.45,{frame:{mat:'woodDark',size:[0.09,0.1]},
+        panels:4,spacing:0.125,size:[0.09,0.05],index:'members',collide:true});
+      box('mulch',-47.5,0.018,-57.3,10.2,0.035,0.95);
+      const TONE=['shrubDark','shrubLime','shrub','shrubBronze'];
+      const plant=(x,z,i,size=0.5,bloom=null)=>{
+        if (i%2) { foliage(x,z,size); return; }
+        mesh('shrubLow',TONE[i%4===0?(i/4)%4:1],x,0.13,z,0.55,0.36,0.5,i*67);
+        if (bloom) for (let k=0;k<3;k++) ball(bloom,x+0.2*Math.cos(k*2.1+i),0.38+0.03*k,z+0.16*Math.sin(k*2.1+i),0.08);
+      };
+      for (let i=0;i<14;i++) plant(-52.1+i*0.72,-57.3+0.12*Math.sin(i*1.7),i,0.56,i%4===2?'flowerMagenta':'flowerWhite');
+      for (let i=0;i<9;i++) plant(-51.8+i*1.1,-58.62,i+1,0.4);
+      for (let i=0;i<7;i++) plant(-41.5+0.15*Math.sin(i),-61.6-i*1.05,i,0.5,i%4===0?'flowerCoral':null);
+      for (let i=0;i<8;i++) plant(-54.45,-59.6-i*1.55,i+1,0.55);
+      for (const [x,z,i] of [[-44.2,-70.4,0],[-43.2,-71.3,1],[-44.0,-72.5,2],[-42.9,-72.9,3]]) plant(x,z,i,0.52,'flowerGold');
+    }
     /*
      * Stage G4: the Conference Centre's contemporary civic envelope (from conference()).
      *  - Roof: a 25-degree standing-seam hip (was 17 degrees) over 28 x 20 m, its eaves
@@ -2698,7 +2980,7 @@
       kx(35.96,-21.2,-4.55); kx(40.04,-21.2,-4.55);                           // conference walk
       kz(-26.94,-25.0,-18.94); kz(-23.66,-25.0,-18.94);                       // fitness walk
     }
-    for (const [name,build] of Object.entries({grounds,reception,garden,pool,dining,villas,conference,fitness,landscape,streets,markers})) {
+    for (const [name,build] of Object.entries({grounds,reception,garden,pool,dining,villas,conference,fitness,landscape,streets,markers,villaGardens})) {
       zone = name;
       build();
     }
@@ -2819,6 +3101,36 @@
     g.setIndex(keep);
     return g;
   }
+  // A tuft of bent blades and a notched, slightly cupped lily leaf. Both reuse
+  // the double-sided blossom material, tinted once per instance.
+  function rushGeometry() {
+    const pos=[],idx=[];
+    for(let i=0;i<11;i++) {
+      const x=Math.cos(i*2.4),z=Math.sin(i*2.4),r=0.13+0.04*(i%5),h=1.2-r*2;
+      const a=pos.length/3;
+      for(const [d,y,w] of [[0.04,0,0.026],[r*0.44,h*0.73,0.018]]) {
+        for(const s of sides) pos.push(x*d+s*z*w,y,z*d-s*x*w);
+      }
+      pos.push(x*r,h,z*r);
+      idx.push(a,a+1,a+2,a+2,a+1,a+3,a+2,a+3,a+4);
+    }
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setIndex(idx); g.computeVertexNormals();
+    return g;
+  }
+  function lilyGeometry() {
+    const pos=[0,0,0],idx=[];
+    for(let i=0;i<=12;i++) {
+      const a=i*0.49;
+      pos.push(Math.sin(a),0.045+0.02*Math.cos(a*3),Math.cos(a));
+      if(i) idx.push(0,i,i+1);
+    }
+    const g=new T.BufferGeometry();
+    g.setAttribute('position',new T.Float32BufferAttribute(pos,3));
+    g.setIndex(idx); g.computeVertexNormals();
+    return g;
+  }
   // Five-petal blossom facing +y (unit petal radius): a shallow cup of ten
   // triangles, rounded petal tips between notches (replaces the faceted gem).
   function blossomGeometry() {
@@ -2915,11 +3227,20 @@
         const t=tinted.get(key);
         for (const m of b.matrices) { t.matrices.push(m); t.colors.push(tint.color); }
       }
-      for(const {shape,mat,geo,spec,hidden,noShadow,matrices,colors} of drawn) {
+      for(const {shape,mat,geo,spec,hidden,noShadow,matrices,colors,geometry:custom} of drawn) {
         if (hidden) continue;   // furniture bounds kept only for the collision index
         const material=R.materials.get(mat);
         if (geo && !roofs.has(geo)) roofs.set(geo,wrapFlag(roofGeometry(spec),0));
-        const batch=new T.InstancedMesh(geo ? roofs.get(geo) : unitGeometry(shape),material,matrices.length);
+        if(custom && mat==='water') {
+          const water=new T.Mesh(custom,material);
+          water.name=shape;
+          water.receiveShadow=true;
+          root.add(water);
+          continue;
+        }
+        const g=custom ? wrapFlag(custom,0) : geo ? roofs.get(geo) : unitGeometry(shape);
+        const batch=new T.InstancedMesh(g,material,matrices.length);
+        if(custom) batch.name=shape;
         matrices.forEach((m,i)=>batch.setMatrixAt(i,m));
         batch.instanceColor=white(matrices.length);
         if (colors) colors.forEach((c,i)=>batch.setColorAt(i,c));
