@@ -110,6 +110,12 @@ body.drone-mode #tour-toast{top:122px}
 body.drone-mode .hud-bottom>#places-toggle{display:flex;padding:14px 21px}
 body.drone-mode #places:not(.open){display:none}
 #places-toggle[aria-expanded="true"]{color:var(--ink);background:var(--gold)}
+/* v4.9.8: the sound switch (js/audio.js), an icon beside the guide button. */
+#sound svg{color:var(--gold)}
+#hud #sound:hover svg{color:inherit}
+#sound .cross,#sound.muted .waves{display:none}
+#sound.muted .cross{display:inline}
+#sound.muted svg{color:#faf8f1aa}
 #pace svg{color:var(--gold)}
 #hud #pace:hover svg{color:inherit}
 #pace span{display:inline-block;min-width:50px;text-align:left}

@@ -77,6 +77,9 @@
   #touch-pad{bottom:82px;left:14px;width:104px}
   dialog{padding:30px 23px}
 }
+/* v4.9.8: with the sound switch in the top bar, narrow phones show the pace chip as
+   its icon (the label stays in its aria-label), so the bar keeps within the screen. */
+@media(max-width:480px){#pace span{display:none}}
 @media(max-width:370px){header .outline svg{display:none}.brand{font-size:12px}.brand img{width:30px}.scroll{font-size:8px}}
 @media(max-width:370px){#hud #exit svg{display:none}#hud .hud-top button{padding-inline:7px}#hud .hud-top #exit{padding-inline:10px}}
 @media(pointer:coarse){

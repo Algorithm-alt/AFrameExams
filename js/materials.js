@@ -195,6 +195,30 @@
       color: '#d7f6fd', roughness: 0.1, metalness: 0, transparent: true, opacity: 0.72,
       emissive: '#7fd9ea', emissiveIntensity: 0.35, depthWrite: false, sheen: 0.6,
     },
+    // v4.9.8 garden fountains (js/fountains.js): streams and droplets, and the sheets
+    // spilling over the bowls, as waterJet (same program); their glow at night is
+    // driven by the fountain's show, one jet and one glow finish per fountain.
+    fountainJet0: {
+      color: '#e6f9fe', roughness: 0.08, metalness: 0, transparent: true, opacity: 0.66,
+      emissive: '#86dcec', emissiveIntensity: 0.38, depthWrite: false, sheen: 0.7,
+    },
+    fountainJet1: {
+      color: '#e6f9fe', roughness: 0.08, metalness: 0, transparent: true, opacity: 0.66,
+      emissive: '#86dcec', emissiveIntensity: 0.38, depthWrite: false, sheen: 0.7,
+    },
+    fountainSheet: {
+      color: '#d2f1f8', roughness: 0.06, metalness: 0, transparent: true, opacity: 0.24,
+      emissive: '#7fd9ea', emissiveIntensity: 0.28, depthWrite: false, sheen: 0.9,
+    },
+    // Underwater lamps: additive glow on the basin and bowls, faded in at dusk.
+    fountainGlow0: {
+      basic: true, canvas: 'glow', color: '#8fe3ff', transparent: true, opacity: 0, depthWrite: false,
+      blending: 'additive', fog: false,
+    },
+    fountainGlow1: {
+      basic: true, canvas: 'glow', color: '#8fe3ff', transparent: true, opacity: 0, depthWrite: false,
+      blending: 'additive', fog: false,
+    },
     poolTile: {
       map: 'poolTiles', repeat: [7, 4], world: [1.2, 1.2], roughness: 0.3, emissive: '#0d4a61', emissiveIntensity: 0.14, sheen: 0.3,
     },

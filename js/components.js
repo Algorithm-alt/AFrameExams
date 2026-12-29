@@ -751,6 +751,10 @@
     },
 
     startAnimation: function (targetAngle, openState) {
+      // v4.9.8: the latch, then a hinge sigh (opening) or the leaf meeting its frame.
+      if (R.audio && openState !== this.openState) {
+        R.audio.cue('door', this.el.object3D.getWorldPosition(new AFRAME.THREE.Vector3()), { open: openState, ref: 2.5 });
+      }
       this.openState = openState;
       this.target = targetAngle;
       this.startAngle = this.current;

@@ -10,14 +10,14 @@
   <link rel="icon" href="assets/images/haven.svg">
   <link rel="preload" href="assets/images/retreat.jpg" as="image">
   <!-- Build version: bump ?v= on each release; js/main.js reuses its own ?v= for the 3D engine scripts. -->
-  <link rel="stylesheet" href="css/style.css?v=4.9.7">
-  <link rel="stylesheet" href="css/resort.css?v=4.9.7">
-  <link rel="stylesheet" href="css/responsive.css?v=4.9.7">
-  <script defer src="js/config.js?v=4.9.7"></script>
-  <script defer src="js/facilities.js?v=4.9.7"></script>
-  <script defer src="js/inquiry.js?v=4.9.7"></script>
-  <script defer src="js/ui.js?v=4.9.7"></script>
-  <script defer src="js/main.js?v=4.9.7"></script>
+  <link rel="stylesheet" href="css/style.css?v=4.9.8">
+  <link rel="stylesheet" href="css/resort.css?v=4.9.8">
+  <link rel="stylesheet" href="css/responsive.css?v=4.9.8">
+  <script defer src="js/config.js?v=4.9.8"></script>
+  <script defer src="js/facilities.js?v=4.9.8"></script>
+  <script defer src="js/inquiry.js?v=4.9.8"></script>
+  <script defer src="js/ui.js?v=4.9.8"></script>
+  <script defer src="js/main.js?v=4.9.8"></script>
 </head>
 <body>
   <svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -234,14 +234,16 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M2 12h11M5 17h8M15 6l6 6-6 6"/></svg><span>Normal</span>
           </button>
         </div>
-        <div class="hud-group"><button id="guided" aria-controls="tour-guide" aria-expanded="false">Guided tour</button><button data-help aria-label="Tour guide"><svg><use href="#guide"/></svg></button></div>
+        <div class="hud-group"><button id="guided" aria-controls="tour-guide" aria-expanded="false">Guided tour</button><button id="sound" aria-label="Sound on. Select to mute" aria-pressed="false" title="Sound (M)">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9.5h4l5-4v13l-5-4H3z"/><path class="waves" d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/><path class="cross" d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+          </button><button data-help aria-label="Tour guide"><svg><use href="#guide"/></svg></button></div>
       </div>
       <div id="lighting" hidden>
         <button data-time-preset="day">Day</button><button data-time-preset="golden">Golden hour</button>
         <button data-time-preset="night">Night</button><button id="btn-auto-cycle">Auto cycle</button>
       </div>
       <div id="touch-pad" role="group" aria-label="Drag to walk, push to the edge to run"><i></i></div>
-      <div id="control-hint">WASD · Walk &nbsp; Shift · Run &nbsp; [ ] · Speed &nbsp; Space · Jump &nbsp; Click · Mouse look &nbsp; V · View &nbsp; F · Drone &nbsp; E · Interact</div>
+      <div id="control-hint">WASD · Walk &nbsp; Shift · Run &nbsp; [ ] · Speed &nbsp; Space · Jump &nbsp; Click · Mouse look &nbsp; V · View &nbsp; F · Drone &nbsp; E · Interact &nbsp; M · Sound</div>
       <button id="interact" aria-label="Interact with nearby object" disabled><kbd>E</kbd><span>Interact</span></button>
       <div id="act-hint" aria-hidden="true" hidden><kbd>E</kbd><span></span></div>
       <aside id="tour-guide" hidden aria-live="polite" aria-label="Guided tour commentary">
@@ -299,6 +301,8 @@
       <dt>Relax</dt><dd>Walk up to something you can use and an <kbd>E</kbd> tag appears over it: press E, select the prompt or, in third person, click the object. Sit on benches, sofas, chairs and bar stools, lie on beds, loungers and daybeds; in the fitness centre run, cycle, bench press, lift dumbbells, stretch on a mat or have a glass of water; at the pool swim (the movement keys swim, Shift faster), soak in the spa or take a towel; in the villas take a bath or a shower, wash at the basin, make tea or cook, open the wardrobes, draw the curtains and switch the lamps. Air conditioners and the Garden Villa fan switch on and off. Press E again, move, jump or press V to get up (in the pool, E, Space or V climbs out).</dd>
       <dt>Drone</dt><dd>Press F or select Drone for a free aerial camera; the guest waits where you left them. Fly with WASD, climb with Space and descend with Ctrl (or C), choose Normal (8 m/s), Fast (20 m/s) or Fastest (40 m/s) with [ and ] or the speed chip, hold Shift to double it, and zoom with the mouse wheel. The key list fades after a few seconds; press H or ? to show it again, and open Places from its button. On touch screens use the joystick to fly, the arrow buttons for altitude and swipe to look. Press F, Esc or Exit drone to return to your previous view; choosing a facility also returns you to the guest.</dd>
       <dt>Discover</dt><dd>Face a nearby door, board, gold marker or bell and press E or tap the action button. You can also select objects directly.</dd>
+      <dt>Fountains</dt><dd>At either garden fountain, press E to change its show: Garden flow, Dancing waters, Grand plume, or Still water to let it rest. After dusk, lamps under the water light the jets, and they change colour while the waters dance.</dd>
+      <dt>Sound</dt><dd>The tour has its own sound: the fountains, the pool and the spa, a breeze with birdsong by day and crickets at night, your footsteps on timber, stone or paths, doors, switches and the air conditioners, running water in the villas, splashes as you swim, the drone's rotors, and the brass bell at reception. Sounds grow louder as you approach them. Press M or select the speaker in the top bar to mute; your choice is saved in this browser.</dd>
       <dt>Travel</dt><dd>Use the bottom menu to jump to a facility. Select the clock to change the lighting.</dd>
       <dt>Guided tour</dt><dd>Start the tour from the top bar, then pause, resume, skip or end it from the commentary card.</dd>
     </dl>

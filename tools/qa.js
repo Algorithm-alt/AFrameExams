@@ -611,9 +611,16 @@ async function run(browser) {
   assert(await page.$eval('#staff-door',el=>Math.abs(el.object3D.rotation.y)>1.6));
   await page.evaluate(()=>Resort.navigation.applyView({x:-1,z:25}));
   await frame();
+  const heard=await page.evaluate(()=>Resort.audio.state().counts);
   await pick('#service-bell');
   await page.waitForSelector('#info-panel:not([hidden])',{timeout:4500});
   assert.equal(await page.$eval('#info-title',el=>el.textContent),'Grand Reception');
+  // v4.9.8: the staff door clicked open and the bell rang, audibly.
+  const bellPeak=await page.evaluate(async()=>{let m=0;for(let i=0;i<14;i++){await new Promise(r=>setTimeout(r,40));m=Math.max(m,Resort.audio.state().rms);}return m;});
+  const heard2=await page.evaluate(()=>Resort.audio.state());
+  console.log('Bell and door sounds:',{door:heard2.counts.door,bell:heard2.counts.bell,running:heard2.running,peak:+bellPeak.toFixed(4)});
+  assert(heard.door>=1 && heard2.counts.bell===(heard.bell||0)+1 && heard2.running==='running' && bellPeak>0.02,
+    `The staff door sounds and the service bell rings out: ${JSON.stringify({heard,counts:heard2.counts,bellPeak})}`);
   await click('#info-panel .dismiss');
   await page.evaluate(()=>Resort.navigation.applyView({x:19,z:19}));
   await frame();
@@ -1921,6 +1928,98 @@ async function run(browser) {
   assert(Math.abs(bar497.top.dy)<0.01 && Math.abs(bar497.top.dz-0.11)<0.01 && Math.abs(bar497.bottom.dy+0.33)<0.01 && bar497.top.gap<0.1 &&
     bar497.bottom.gap<0.1 && bar497.racked,`The bar comes off the hooks in the guest's hands, down to the chest and back on the hooks: ${JSON.stringify(bar497)}`);
   console.log('Wardrobes, curtains, lamps, airflow and the bench-press bar OK');
+  // ---- v4.9.8: tour sound (js/audio.js) ----
+  const sound498=await page.evaluate(async()=>{
+    const S=Resort.audio, A=Resort.activities, nav=Resort.navigation, cycle=Resort.animations.getCycle(), hours=cycle.hours;
+    const settle=async(f)=>{f?.(); for(let i=0;i<24;i++) S.update(0.05); await new Promise(r=>setTimeout(r,350)); S.update(0.05); return S.state();};
+    const out={};
+    cycle.setTime(13,{auto:false});
+    let s=await settle(()=>nav.applyView({x:0,z:-10.5,yaw:0,pitch:0},true));
+    out.fountain={near:s.beds['fountain:1'],rms:s.rms,birds:s.day};
+    s=await settle(()=>nav.applyView({x:0,z:-40,yaw:0,pitch:0},true));
+    out.fountain.far=s.beds['fountain:1'];
+    s=await settle(()=>nav.applyView({x:26,z:-2.5,yaw:Math.PI,pitch:0},true));
+    out.pool=s.beds.pool;
+    s=await settle(()=>nav.applyView({x:-30,z:-68,yaw:0,pitch:0},true));
+    out.villa={room:s.room,fountains:(s.beds['fountain:0']||0)+(s.beds['fountain:1']||0)};
+    const ac=A.anchors.find(a=>a.toggle==='airCon'&&Math.abs(a.kit.z+71.85)<.01), key='ac:'+A.anchors.indexOf(ac);
+    A.use(ac); s=await settle(); out.ac={on:s.beds[key],beep:s.counts.beep};
+    A.use(ac); s=await settle(); out.ac.off=s.beds[key]===undefined;
+    s=await settle(()=>{cycle.setTime(22.5,{auto:false}); nav.applyView({x:-5,z:30,yaw:0,pitch:0},true);});
+    out.night=s.beds.crickets;
+    s=await settle(()=>cycle.setTime(13,{auto:false}));
+    out.day=s.beds.crickets;
+    // Footsteps follow the walk cycle: about two per 1.52 m stride at walking pace.
+    const gm=document.querySelector('#guest').components['guest-motion'], walk=document.querySelector('#camera-rig').components['resort-walk'];
+    nav.applyView({x:0,z:30,yaw:0,pitch:0},true); walk.grounded=true; S.update(0.05);
+    const n0=S.state().counts.step||0;
+    for(let i=0;i<46;i++) {gm.move(0.05,0.1,2); S.update(0.05);}
+    gm.move(0,0,0,true);
+    out.steps=(S.state().counts.step||0)-n0;
+    out.surfaces=[S.surface(-30,0.8,-68),S.surface(-3,0.8,-66),S.surface(-3,4.4,-66),S.surface(-36,0.8,-36),S.surface(26,0.7,-2.5),S.surface(0,0.6,30)];
+    cycle.setTime(hours,{auto:false});
+    return out;
+  });
+  console.log('Sound levels:',JSON.stringify(sound498));
+  const F=sound498.fountain;
+  assert(F.near>0.1 && F.far<0.01 && F.rms>0.002,`The garden fountain is heard nearby and fades with distance: ${JSON.stringify(F)}`);
+  assert(sound498.pool>0.15 && sound498.villa.room==='gardenVilla' && sound498.villa.fountains===0,'The pool is heard from its deck; indoors the fountains fall away');
+  assert(sound498.ac.on>0.02 && sound498.ac.beep>=1 && sound498.ac.off,`A running air conditioner hums (and beeps when switched): ${JSON.stringify(sound498.ac)}`);
+  assert(sound498.night>0.01 && sound498.day===0,'Crickets at night, not by day');
+  assert(sound498.steps>=4 && sound498.steps<=8,`Footsteps keep time with the walk (${sound498.steps} in 4.6 m)`);
+  assert.deepEqual(sound498.surfaces,['timber','stone','timber','soft','stone','path'],'Footsteps change with the floor');
+  // Mute: the speaker button and M, saved in this browser.
+  await click('#sound');
+  const mute1=await page.evaluate(async()=>{for(let i=0;i<6;i++) Resort.audio.update(0.05); await new Promise(r=>setTimeout(r,500));
+    return {muted:Resort.audio.muted,stored:localStorage.getItem('ah-sound'),pressed:document.getElementById('sound').getAttribute('aria-pressed'),master:Resort.audio.state().master};});
+  await page.keyboard.press('m');
+  const mute2=await page.evaluate(async()=>{for(let i=0;i<6;i++) Resort.audio.update(0.05); await new Promise(r=>setTimeout(r,600));
+    return {muted:Resort.audio.muted,stored:localStorage.getItem('ah-sound'),master:Resort.audio.state().master};});
+  assert(mute1.muted && mute1.stored==='off' && mute1.pressed==='true' && mute1.master<0.05 && !mute2.muted && mute2.stored==='on' && mute2.master>0.5,
+    `The speaker button mutes and M turns sound back on, saved: ${JSON.stringify({mute1,mute2})}`);
+  console.log('Tour sound OK');
+  // ---- v4.9.8: the garden fountains (js/fountains.js) ----
+  const fountain498=await page.evaluate(async()=>{
+    const F=Resort.fountains, S=Resort.audio, nav=Resort.navigation, cycle=Resort.animations.getCycle(), hours=cycle.hours, out={};
+    const run=(s)=>{for(let i=0;i<s*20;i++) F.tick(0.05);};
+    const bed=async()=>{for(let i=0;i<24;i++) S.update(0.05); await new Promise(r=>setTimeout(r,300)); S.update(0.05); return S.state().beds['fountain:1'];};
+    cycle.setTime(13,{auto:false});
+    nav.applyView({x:0,z:-10.5,yaw:0,pitch:0},true);
+    F.set(1,'flow',false); run(3); out.flow=F.state()[1]; out.flowBed=await bed();
+    F.set(1,'dance',false);
+    let lo=9,hi=0,spread=0,colMax=0;
+    for(let k=0;k<40;k++){run(0.7); const s=F.state()[1]; lo=Math.min(lo,s.jets); hi=Math.max(hi,s.jets); spread=Math.max(spread,s.tallest-s.shortest); colMax=Math.max(colMax,s.col);}
+    out.dance={lo,hi,spread,colMax};
+    F.set(1,'plume',false); run(5); out.plume=F.state()[1];
+    F.set(1,'rest',false); run(7); out.rest=F.state()[1]; out.restBed=await bed();
+    cycle.setTime(22,{auto:false}); F.set(1,'flow',false); run(3); out.night=F.state()[1];
+    cycle.setTime(13,{auto:false}); run(1); out.day=F.state()[1];
+    // The water geometry stays inside its bounds (frustum culling) and is finite.
+    const f=F.list[1], pos=f.water.geometry.attributes.position.array, box=f.water.geometry.boundingBox;
+    let bad=0; for(let i=0;i<pos.length;i+=3){const x=pos[i],y=pos[i+1],z=pos[i+2]; if(!Number.isFinite(x+y+z)||x<box.min.x||x>box.max.x||y<box.min.y||y>box.max.y||z<box.min.z||z>box.max.z) bad++;}
+    out.outside=bad;
+    cycle.setTime(hours,{auto:false});
+    return out;
+  });
+  console.log('Fountains:',JSON.stringify(fountain498));
+  const FW=fountain498;
+  assert(FW.flow.show==='flow' && Math.abs(FW.flow.jets-0.95)<0.06 && FW.flow.sheet>0.95 && FW.flow.col>0.2 && FW.flowBed>0.1,'Garden flow: arching jets, a crown and full bowls, heard nearby');
+  assert(FW.dance.spread>0.8 && FW.dance.hi-FW.dance.lo>0.4 && FW.dance.colMax>1.2,`Dancing waters vary jet by jet and leap: ${JSON.stringify(FW.dance)}`);
+  assert(FW.plume.col>2 && FW.plume.jets<0.7,'Grand plume rises over lowered jets');
+  assert(FW.rest.jets<0.02 && FW.rest.col<0.02 && FW.rest.sheet<0.05 && FW.rest.flow<0.05 && FW.restBed<FW.flowBed*0.1,`Still water: the jets stop, the bowls drain and the sound falls away: ${JSON.stringify({rest:FW.rest,bed:FW.restBed})}`);
+  assert(FW.night.glow>0.3 && FW.day.glow===0,'Underwater lamps after dusk only');
+  assert.equal(FW.outside,0,'Fountain water stays within its culling bounds');
+  // At the fountain, E changes the show (label, show and the surge of water).
+  await page.evaluate(()=>Resort.navigation.applyView({x:0,z:-10.2,yaw:0,pitch:0},true));
+  await frame(); await frame();
+  const fountainE=await page.evaluate(()=>({label:document.querySelector('#interact span').textContent,surge:Resort.audio.state().counts.surge||0}));
+  await page.keyboard.press('e');
+  await frame();
+  const fountainE2=await page.evaluate(()=>({show:Resort.fountains.state()[1].show,label:Resort.fountains.state()[1].label,surge:Resort.audio.state().counts.surge||0}));
+  assert(fountainE.label==='Start the dancing waters' && fountainE2.show==='dance' && fountainE2.label==='Raise the grand plume' && fountainE2.surge===fountainE.surge+1,
+    `E at the fountain starts the dancing waters: ${JSON.stringify({fountainE,fountainE2})}`);
+  await page.evaluate(()=>Resort.fountains.set(1,'flow',false));
+  console.log('Fountains OK');
   const programsAfter=await page.evaluate(()=>document.querySelector('a-scene').renderer.info.programs.length);
   assert(programsAfter===programs495,`No new shader programs (${programs495} -> ${programsAfter})`);
   console.log('Paces, drone HUD, night lighting, activities and villa rooms OK');

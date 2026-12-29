@@ -13,7 +13,8 @@
     const template=document.createElement('template');
     // F is the drone key: A-Frame's own F-to-enter-VR shortcut (which pins the canvas
     // above the HUD in fullscreen styling) is switched off; VR is not offered anyway.
-    template.innerHTML=`<a-scene embedded loading-screen="enabled: false" xr-mode-ui="enabled: false" keyboard-shortcuts="enterVR: false"
+    // resort-audio (v4.9.8, js/audio.js) drives the synthesised tour sound each frame.
+    template.innerHTML=`<a-scene embedded resort-audio loading-screen="enabled: false" xr-mode-ui="enabled: false" keyboard-shortcuts="enterVR: false"
         device-orientation-permission-ui="enabled: false" background="color: #cfe3ec"
         renderer="antialias: true; colorManagement: true; toneMapping: ACESFilmic; exposure: 1.12; maxCanvasWidth: 1920; maxCanvasHeight: 1080"
         shadow="type: pcfsoft; enabled: true" fog="type: linear; near: 76; far: 235; color: #cfe3ec">

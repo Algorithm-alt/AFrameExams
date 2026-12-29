@@ -1147,6 +1147,7 @@
       for (const x of [-11.7,-5.9,5.9,11.7]) downlight(x,4.55,28.5,0.27);
       receptionShell();
     }
+    let fountains = 0;   // garden fountains built (js/fountains.js index)
     function fountain(x,z,base,spa=false) {
       const r = spa?1.9:2.4;
       const y = base+(spa?0.78:0.56);
@@ -1162,12 +1163,21 @@
         }
         ball('gold',x,y+1.89,z,0.17);
       }
+      if (!spa) {
+        // v4.9.8: the garden fountains' water (js/fountains.js) and the control that
+        // changes their show (E, or select the fountain).
+        const n = fountains++;
+        attrs.push(group(`id="fountain-${n}" ${point(x,0,z)} resort-fountain="index: ${n}; top: ${y}"`,'')+
+          group(`id="fountain-${n}-control" class="interactive" ${point(x,y+1.05,z)} data-fountain="${n}"
+            interactive-object="action: fountain; label: Start the dancing waters; hoverScale: 1"`,hit(1.05,2.1)));
+        return;
+      }
       const jets = (count, radius, height, offset) => repeat(count,i=> {
         const a=360*i/count;
-        return group(`${point(x+radius*Math.sin(rad*a),y+offset,z+radius*Math.cos(rad*a))} rotation="12 ${a} 0" fountain-jet="phase: ${i}; speed: ${spa?5:2.5}"`,
+        return group(`${point(x+radius*Math.sin(rad*a),y+offset,z+radius*Math.cos(rad*a))} rotation="12 ${a} 0" fountain-jet="phase: ${i}; speed: 5"`,
           part('waterJet',`cone; radiusBottom: 0.055; radiusTop: 0.013; height: ${height}; segmentsRadial: 7`,0,height/2,0));
       });
-      attrs.push(spa?jets(8,1.1,0.35,0.04):jets(8,0.8,0.95,0.86)+jets(4,0.36,0.88,1.72));
+      attrs.push(jets(8,1.1,0.35,0.04));
     }
     function garden() {
       fountain(0,43,0.09);

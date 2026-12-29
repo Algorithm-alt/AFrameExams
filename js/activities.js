@@ -716,11 +716,24 @@
   let towel = false;
   const fanOn = (a) => document.getElementById(a.el)?.getAttribute('rotating-object')?.enabled !== false;
   const labelOf = (a) => a.kind === 'toggle' ? TOGGLES[a.toggle].label(a) : a.label;
+  // v4.9.8: each switch's sound (js/audio.js), at the object.
+  function soundFor(a) {
+    const S = R.audio;
+    if (!S) return;
+    const k = a.kit || a, p = { x: k.x, y: (k.y ?? a.y) + 1, z: k.z };
+    if (a.toggle === 'airCon') S.cue('beep', { x: k.x, y: k.y, z: k.z }, { down: !a.on });
+    else if (a.toggle === 'wardrobe') S.cue('wardrobe', p, { open: a.on });
+    else if (a.toggle === 'curtain') S.cue('curtain', a.seg ? { x: (a.seg[0] + a.seg[2]) / 2, y: a.y + 1.6, z: (a.seg[1] + a.seg[3]) / 2 } : p);
+    else if (a.toggle === 'towel') S.cue('cloth', p);
+    else if (a.toggle === 'fan') S.cue('click', { x: a.x, y: a.y + 1.3, z: a.z });
+    else S.cue('click', a.hit ? { x: a.hit[0], y: a.hit[1], z: a.hit[2] } : p);
+  }
   // A short reach towards the object (third person), over the walking clips.
   let gesture = 0;
   function use(a) {
     if (!a || a.kind !== 'toggle' || R.ui.blocked()) return false;
     const message = TOGGLES[a.toggle].use(a);
+    soundFor(a);
     gesture = 0.9;
     R.ui.toast(message);
     R.interactions.refresh?.();
@@ -921,6 +934,9 @@
       R.interactions.refresh?.();
       if (anchor.serve) R.ui.toast(anchor.serve[3] === 'coffee' ? 'A fresh coffee is served' : 'A coconut cooler is served');
       else if (anchor.toast) R.ui.toast(anchor.toast);
+      // v4.9.8: a cup or glass set down, or the splash of getting into the pool.
+      if (anchor.serve) R.audio?.cue('serve', { x: anchor.serve[0], y: anchor.serve[1], z: anchor.serve[2] }, { coffee: anchor.serve[3] === 'coffee' });
+      if (c.swim) R.audio?.cue('splash', { x: c.swim.x, y: 0.1, z: c.swim.z });
     };
     c.go = go;
     if (R.ui.fadeThen) R.ui.fadeThen(go); else go();
@@ -960,6 +976,7 @@
       moveBar(c.anchor, [0, 0]);
       const fx = c.anchor.fx;
       if (fx) fx.visible = false;
+      if (c.swim) R.audio?.cue('splash', { x: c.swim.x, y: 0.1, z: c.swim.z }, { v: 0.6 });   // v4.9.8: climbing out
       if (!opts.stay) {
         const out = c.swim ? exitPoint(c) || c.stand : c.stand;
         rig.position.set(out.x, out.y, out.z);
