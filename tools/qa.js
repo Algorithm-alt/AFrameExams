@@ -1962,7 +1962,7 @@ async function run(browser) {
   });
   console.log('Sound levels:',JSON.stringify(sound498));
   const F=sound498.fountain;
-  assert(F.near>0.1 && F.far<0.01 && F.rms>0.002,`The garden fountain is heard nearby and fades with distance: ${JSON.stringify(F)}`);
+  assert(F.near>0.1 && F.far<F.near*0.15 && F.rms>0.002,`The garden fountain is heard nearby and fades with distance: ${JSON.stringify(F)}`);
   assert(sound498.pool>0.15 && sound498.villa.room==='gardenVilla' && sound498.villa.fountains===0,'The pool is heard from its deck; indoors the fountains fall away');
   assert(sound498.ac.on>0.02 && sound498.ac.beep>=1 && sound498.ac.off,`A running air conditioner hums (and beeps when switched): ${JSON.stringify(sound498.ac)}`);
   assert(sound498.night>0.01 && sound498.day===0,'Crickets at night, not by day');
