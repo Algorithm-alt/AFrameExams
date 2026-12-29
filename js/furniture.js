@@ -394,16 +394,39 @@
     return { mats: { wood: 'walnut', groove: 'black', brass: 'gold' }, loose: ['groove', 'brass'], slots: { wood, groove, brass } };
   };
 
-  // Wardrobe: four doors with shadow gaps, brass bar pulls, recessed plinth.
+  // Wardrobe on a recessed plinth.
+  // v4.9.7: a hollow carcass with two doors hinged at its outer edges, each with a
+  // teak bar pull (`moving`: js/activities.js swings them open), an oak lining, a
+  // shelf, a hanging rail and clothes inside.
   K.wardrobe = (w = 2.0, h = 2.3, d = 0.6) => {
-    const body = [], kick = [], groove = [], brass = [];
-    body.push(P.rbox(w, h - 0.08, d, 0.01, 0, 0.08 + (h - 0.08) / 2, 0));
+    const body = [], kick = [], inner = [], rail = [], clothesA = [], clothesB = [], clothesC = [];
+    const doorL = [], doorR = [], pullL = [], pullR = [];
+    const t = 0.025, ht = h - 0.08, yc = 0.08 + ht / 2, fz = -d / 2;
+    for (const s of sides) body.push(P.box(t, ht, d, s * (w / 2 - t / 2), yc, 0));
+    body.push(P.box(w - 2 * t, t, d, 0, 0.08 + t / 2, 0), P.box(w - 2 * t, t, d, 0, h - 0.08 + 0.02 - t / 2, 0));
+    body.push(P.box(w - 2 * t, ht, t, 0, yc, d / 2 - t / 2));
     body.push(P.rbox(w + 0.03, 0.04, d + 0.03, 0.01, 0, h, 0));
     kick.push(P.box(w - 0.06, 0.08, d - 0.06, 0, 0.04, 0.03));
-    for (let i = 1; i < 4; i++) groove.push(P.box(0.006, h - 0.16, 0.006, -w / 2 + (w * i) / 4, 0.08 + (h - 0.08) / 2, -d / 2 - 0.002));
-    groove.push(P.box(w - 0.04, 0.006, 0.006, 0, 0.5, -d / 2 - 0.002));
-    for (const x of [-w / 4, w / 4]) for (const s of sides) brass.push(P.box(0.016, 0.36, 0.02, x + s * 0.05, 1.15, -d / 2 - 0.016));
-    return { mats: { body: 'walnut', kick: 'black', groove: 'black', brass: 'gold' }, loose: ['kick', 'groove', 'brass'], slots: { body, kick, groove, brass } };
+    inner.push(P.box(w - 2 * t - 0.004, ht - 2 * t, 0.006, 0, yc, d / 2 - t - 0.004));
+    inner.push(P.box(w - 2 * t, 0.022, d - t - 0.02, 0, h - 0.42, -0.01));
+    rail.push(P.rod([-w / 2 + t, h - 0.56, -0.02], [w / 2 - t, h - 0.56, -0.02], 0.012, 8));
+    const n = Math.max(4, Math.floor((w - 0.2) / 0.16));
+    for (let i = 0; i < n; i++) {
+      const x = -w / 2 + 0.14 + i * ((w - 0.28) / (n - 1)), len = 0.85 + ((i * 7) % 4) * 0.08;
+      [clothesA, clothesB, clothesC][i % 3].push(P.rbox(0.045, len, 0.4, 0.02, x, h - 0.6 - len / 2, -0.02));
+    }
+    for (const [door, pull, s] of [[doorL, pullL, -1], [doorR, pullR, 1]]) {
+      const cx = s * w / 4;
+      door.push(P.box(w / 2 - 0.004, ht - 0.01, 0.022, cx, yc, fz - 0.011));
+      pull.push(P.rbox(0.022, 0.42, 0.03, 0.008, s * 0.06, 1.15, fz - 0.037));
+    }
+    return {
+      mats: { body: 'walnut', kick: 'black', inner: 'oak', rail: 'chrome', clothesA: 'fabricSand', clothesB: 'fabricTeal', clothesC: 'fabricRust',
+        doorL: 'walnut', doorR: 'walnut', pullL: 'teak', pullR: 'teak' },
+      loose: ['kick', 'inner', 'rail', 'clothesA', 'clothesB', 'clothesC', 'doorL', 'doorR', 'pullL', 'pullR'],
+      slots: { body, kick, inner, rail, clothesA, clothesB, clothesC, doorL, doorR, pullL, pullR },
+      moving: { doorL: ['doorL', 'pullL'], doorR: ['doorR', 'pullR'] },
+    };
   };
 
   // Writing desk with a shallow drawer, on slim tapered legs.
@@ -422,7 +445,7 @@
     base.push(P.lathe([[0, 0], [0.07, 0], [0.085, 0.05], [0.09, 0.13], [0.06, 0.24], [0.02, 0.27], [0, 0.28]], 0, 0, 0, 20));
     metal.push(P.cyl(0.008, 0.008, 0.2, 0, 0.37, 0, 8));
     shade.push(P.lathe([[0.17, 0.33], [0.12, 0.56]], 0, 0, 0, 28));
-    return { mats: { base: 'ceramicDark', metal: 'gold', shade: 'lampShade' }, loose: ['base', 'metal', 'shade'], slots: { base, metal, shade } };
+    return { mats: { base: 'ceramicDark', metal: 'gold', shade: 'lampShade' }, loose: ['base', 'metal', 'shade'], slots: { base, metal, shade }, moving: { shade: ['shade'] } };
   };
 
   // Floor lamp: weighted base, slim pole and a drum shade.
@@ -431,7 +454,7 @@
     metal.push(P.cyl(0.15, 0.16, 0.025, 0, 0.0125, 0, 24));
     metal.push(P.cyl(0.012, 0.012, 1.45, 0, 0.75, 0, 8));
     shade.push(P.lathe([[0.22, 1.38], [0.22, 1.7]], 0, 0, 0, 32));
-    return { mats: { metal: 'gold', shade: 'lampShade' }, loose: ['metal', 'shade'], slots: { metal, shade } };
+    return { mats: { metal: 'gold', shade: 'lampShade' }, loose: ['metal', 'shade'], slots: { metal, shade }, moving: { shade: ['shade'] } };
   };
 
   // Pendant light hung from y = 0 (the ceiling): cord, woven dome and a glowing
@@ -449,12 +472,16 @@
   };
 
   // Gathered curtain panel (width along x) on a rod; hangs from y = h.
-  K.curtain = (w = 1.0, h = 3.2, folds = 6) => {
+  // v4.9.7: `span` (signed, along x) is the width the panel draws to, from its outer
+  // edge at x = -sign(span) * w / 2; the rod then runs the whole drawn width.
+  K.curtain = (w = 1.0, h = 3.2, folds = 6, span = 0) => {
     const cloth = [], rod = [];
     cloth.push(P.pleat(w, h - 0.06, folds, 0.11, 0, 0.02, 0));
-    rod.push(P.cyl(0.013, 0.013, w + 0.25, 0, h, 0, 8, 0, 0, 90));
-    for (const s of sides) rod.push(P.ball(0.028, s * (w / 2 + 0.13), h, 0, 1, 1, 1, 8));
-    return { mats: { cloth: 'curtain', rod: 'gold' }, loose: ['cloth', 'rod'], slots: { cloth, rod } };
+    const d = Math.sign(span) || 1, outer = -d * w / 2;
+    const a = span ? outer - d * 0.13 : -w / 2 - 0.13, b = span ? outer + span + d * 0.08 : w / 2 + 0.13;
+    rod.push(P.cyl(0.013, 0.013, Math.abs(b - a), (a + b) / 2, h, 0, 8, 0, 0, 90));
+    for (const x of [a, b]) rod.push(P.ball(0.028, x, h, 0, 1, 1, 1, 8));
+    return { mats: { cloth: 'curtain', rod: 'gold' }, loose: ['cloth', 'rod'], slots: { cloth, rod }, moving: span ? { cloth: ['cloth'] } : undefined };
   };
 
   // --- counters & kitchens -----------------------------------------------------
@@ -675,8 +702,10 @@
   };
 
   // Bench press (head at -z): padded bench, rack uprights with J-hooks, loaded bar.
+  // v4.9.7: the loaded bar (barSteel, barPlates) is separate from the storage horns'
+  // steel and plates, so js/activities.js can lift it with the guest's hands.
   K.benchPress = () => {
-    const frame = [], pad = [], steel = [], plates = [];
+    const frame = [], pad = [], steel = [], plates = [], barSteel = [], barPlates = [];
     pad.push(P.rbox(0.3, 0.1, 1.2, 0.04, 0, 0.47, -0.05));
     frame.push(P.box(0.08, 0.06, 1.25, 0, 0.39, -0.05));
     for (const z of [-0.55, 0.5]) frame.push(P.rbox(0.5, 0.05, 0.07, 0.015, 0, 0.025, z), P.box(0.06, 0.36, 0.06, 0, 0.2, z));
@@ -684,18 +713,23 @@
       frame.push(P.box(0.07, 1.45, 0.07, s * 0.55, 0.725, -0.78));
       frame.push(P.box(0.07, 0.05, 0.55, s * 0.55, 0.025, -0.78));
       frame.push(P.box(0.08, 0.035, 0.1, s * 0.55, 1.12, -0.71));
-      for (let k = 0; k < 2; k++) plates.push(P.cyl(0.225 - k * 0.07, 0.225 - k * 0.07, 0.04, s * (0.7 + k * 0.045), 1.17, -0.71, 28, 0, 0, 90));
-      steel.push(P.cyl(0.03, 0.03, 0.03, s * 0.79, 1.17, -0.71, 12, 0, 0, 90));
+      for (let k = 0; k < 2; k++) barPlates.push(P.cyl(0.225 - k * 0.07, 0.225 - k * 0.07, 0.04, s * (0.7 + k * 0.045), 1.17, -0.71, 28, 0, 0, 90));
+      barSteel.push(P.cyl(0.03, 0.03, 0.03, s * 0.79, 1.17, -0.71, 12, 0, 0, 90));
     }
     frame.push(P.box(1.17, 0.06, 0.06, 0, 1.42, -0.78));
-    steel.push(P.cyl(0.014, 0.014, 1.95, 0, 1.17, -0.71, 10, 0, 0, 90));
-    // Spotter arms and plate-storage horns carrying spare plates.
+    barSteel.push(P.cyl(0.014, 0.014, 1.95, 0, 1.17, -0.71, 10, 0, 0, 90));
+    // Spotter arms (v4.9.7: set just under the lifter's chest, 0.74 m, so the bar
+    // clears them at the bottom of a rep) and plate-storage horns with spare plates.
     for (const s of sides) {
-      frame.push(P.box(0.05, 0.05, 0.36, s * 0.55, 0.92, -0.6));
+      frame.push(P.box(0.05, 0.05, 0.36, s * 0.55, 0.74, -0.6));
       steel.push(P.cyl(0.025, 0.025, 0.2, s * 0.65, 0.45, -0.78, 10, 0, 0, 90));
       for (let k = 0; k < 2; k++) plates.push(P.cyl(0.2 - k * 0.04, 0.2 - k * 0.04, 0.035, s * (0.62 + k * 0.04), 0.45, -0.78, 24, 0, 0, 90));
     }
-    return { mats: { frame: 'gymFrame', pad: 'gymPad', steel: 'chrome', plates: 'castIron' }, slots: { frame, pad, steel, plates } };
+    return {
+      mats: { frame: 'gymFrame', pad: 'gymPad', steel: 'chrome', plates: 'castIron', barSteel: 'chrome', barPlates: 'castIron' },
+      slots: { frame, pad, steel, plates, barSteel, barPlates },
+      moving: { bar: ['barSteel', 'barPlates'] },
+    };
   };
 
   // Two-tier dumbbell rack (rack along z, user at -x) with ten pairs of hex dumbbells.
@@ -931,7 +965,9 @@
       const b = geometry.boundingBox;
       slots[slot] = { geometry, size: b.getSize(new T.Vector3()).toArray(), centre: b.getCenter(new T.Vector3()).toArray() };
     }
-    const out = { slots, mats: def.mats, loose: def.loose || [] };
+    // `moving` (v4.9.7): named groups of slots that js/activities.js moves (doors,
+    // curtains, lamp shades, a bar); js/builders.js keeps them out of the merge.
+    const out = { slots, mats: def.mats, loose: def.loose || [], moving: def.moving || null };
     cache.set(key, out);
     return out;
   }

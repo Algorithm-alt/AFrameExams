@@ -67,6 +67,12 @@
           const p=rig.object3D.position, [x0,x1,z0,z1]=a.zone;
           return at.set(Math.min(Math.max(p.x,x0+.4),x1-.4),a.water+.7,Math.min(Math.max(p.z,z0+.4),z1-.4));
         }
+        if(a.seg) {   // a curtain: over the cloth, level with the guest
+          const p=rig.object3D.position, [x0,z0,x1,z1]=a.seg, dx=x1-x0, dz=z1-z0;
+          const t=Math.min(Math.max(((p.x-x0)*dx+(p.z-z0)*dz)/(dx*dx+dz*dz||1),.08),.92);
+          return at.set(x0+dx*t,a.y+1.9,z0+dz*t);
+        }
+        if(a.tag) return at.set(a.tag[0],a.tag[1],a.tag[2]);
         if(a.toggle==='airCon' && a.kit) return at.set(a.kit.x,a.kit.y+.55,a.kit.z);
         if(a.toggle==='fan') return at.set(a.x,a.y+2.7,a.z);
         if(a.kind==='toggle') return at.set(a.x,a.y+.85,a.z);

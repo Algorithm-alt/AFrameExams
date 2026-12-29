@@ -1854,6 +1854,73 @@ async function run(browser) {
   await page.waitForFunction(()=>Resort.activities.state().ready && Resort.activities.state().name==='parkBench',{timeout:5000});
   await page.evaluate(()=>Resort.activities.stop({instant:true}));
   console.log('Air conditioning, fitness, pool and villa use OK');
+  // ---- v4.9.7: wardrobes open, curtains draw, lamps switch, AC airflow, the bar moves ----
+  const move497=await page.evaluate(()=>{
+    const A=Resort.activities, T=AFRAME.THREE, w=document.querySelector('#camera-rig').components['resort-walk'];
+    const settle=()=>{for(let i=0;i<40;i++) A.animate(.1);};
+    const n={}; for(const a of A.anchors) if(['wardrobe','lamp','curtain'].includes(a.toggle)) n[a.toggle]=(n[a.toggle]||0)+1;
+    const rest=A.movers();
+    const wardrobe=A.anchors.find(a=>a.toggle==='wardrobe'), doors=wardrobe.mover.parts;
+    const wl=[A.labelOf(wardrobe)]; A.use(wardrobe); settle();
+    const opened=[+(doors.doorL.ry/Math.PI*180).toFixed(1),+(doors.doorR.ry/Math.PI*180).toFixed(1)]; wl.push(A.labelOf(wardrobe));
+    A.use(wardrobe); settle();
+    const shut=[doors.doorL.ry,doors.doorR.ry];
+    const lamp=A.anchors.find(a=>a.toggle==='lamp'&&a.mover.room==='gardenVilla');
+    const ll=[A.labelOf(lamp)]; A.use(lamp); const off={on:lamp.on,fabric:A.movers().gardenVilla.meshes.famFabric||0,label:A.labelOf(lamp)};
+    A.use(lamp); const on={on:lamp.on,fabric:A.movers().gardenVilla.meshes.famFabric||0};
+    const front=A.anchors.filter(a=>a.pair==='gardenFront'), cl=[A.labelOf(front[0])];
+    A.use(front[0]); settle();
+    const drawn=front.map(a=>({on:a.on,sx:+a.mover.parts.cloth.sx.toFixed(2),want:+(Math.abs(a.span)/a.cw).toFixed(2),
+      len:+Math.hypot(a.seg[2]-a.seg[0],a.seg[3]-a.seg[1]).toFixed(2)})); cl.push(A.labelOf(front[1]));
+    A.use(front[1]); settle();
+    const reopened=front.every(a=>!a.on && a.mover.parts.cloth.sx===1);
+    // E finds a drawn curtain anywhere along it: in the bedroom, 1 m from the west glazing
+    // and 1.3 m past the open panel's end, only the drawn panel is in reach.
+    const west=A.anchors.filter(a=>a.pair==='gardenWest'), spot=new T.Vector3(-35.3,0.31,-69.5);
+    const openOffer=A.nearest(spot,Math.PI/2)?.anchor.toggle;
+    A.use(west[0]); settle();
+    const midOffer=A.nearest(spot,Math.PI/2)?.anchor.pair; A.use(west[0]); settle();
+    // Air conditioning: the airflow drifts while the unit runs.
+    const ac=A.anchors.find(a=>a.toggle==='airCon'); A.use(ac);
+    const flow=ac.fx.userData.flow, f0=flow.position.length(); A.animate(.07); const f1=flow.position.length();
+    const airflow={shown:ac.fx.visible&&flow.visible,moved:Math.abs(f1-f0)>1e-4}; A.use(ac);
+    return {n,rest,wl,opened,shut,ll,off,on,cl,drawn,reopened,openOffer:openOffer||null,midOffer,airflow,programs:document.querySelector('a-scene').renderer.info.programs.length};
+  });
+  console.log('Wardrobes, lamps, curtains and airflow:',JSON.stringify(move497));
+  assert(move497.n.wardrobe===2 && move497.n.lamp===10 && move497.n.curtain===8,`Two wardrobes, ten lamps and eight curtains switch: ${JSON.stringify(move497.n)}`);
+  assert(['gardenVilla','lagoonVilla','fitness'].every(r=>move497.rest[r]) && move497.rest.gardenVilla.meshes.curtain && move497.rest.gardenVilla.meshes.lampShade &&
+    move497.rest.gardenVilla.meshes.famTimber && move497.rest.fitness.meshes.famMetal && !move497.rest.gardenVilla.meshes.famFabric,
+    `Moving parts drawn per building: ${JSON.stringify(move497.rest)}`);
+  assert(move497.wl[0]==='Open the wardrobe' && move497.wl[1]==='Close the wardrobe' && move497.opened[0]===95 && move497.opened[1]===-95 &&
+    move497.shut.every(v=>v===0),`A wardrobe opens and closes: ${JSON.stringify([move497.wl,move497.opened,move497.shut])}`);
+  assert(move497.ll[0]==='Switch off the lamp' && !move497.off.on && move497.off.fabric>0 && move497.off.label==='Switch on the lamp' &&
+    move497.on.on && move497.on.fabric===0,'A lamp switches off (plain shade) and on (glowing shade)');
+  assert(move497.cl[0]==='Draw the curtains' && move497.cl[1]==='Open the curtains' && move497.drawn.every(d=>d.on && d.sx===d.want && d.len>5.8) &&
+    move497.reopened && move497.openOffer!=='curtain' && move497.midOffer==='gardenWest',`Curtain pairs draw together and open, reachable along their length: ${JSON.stringify(move497)}`);
+  assert(move497.airflow.shown && move497.airflow.moved,'A running air conditioner shows drifting airflow');
+  // The bench press: the bar leaves the hooks with the hands, reaches the chest, goes back on the hooks.
+  const bar497=await page.evaluate(async()=>{
+    const A=Resort.activities, T=AFRAME.THREE, w=document.querySelector('#camera-rig').components['resort-walk'];
+    const a=A.anchors.find(x=>x.name==='benchPress'), bar=a.mover.parts.bar, inv=a.mover.matrix.clone().invert();
+    const bones={}; document.querySelector('#guest').getObject3D('mesh').traverse(o=>{if(o.isBone) bones[o.name]=o;});
+    Resort.navigation.applyView({x:a.x+1,z:a.z,yaw:Math.PI/2,pitch:0},true);
+    A.start(a,w);
+    await new Promise((res,rej)=>{const t0=performance.now();(function p(){if(A.state().ready) res(); else if(performance.now()-t0>8000) rej(new Error('timeout')); else setTimeout(p,30);})();});
+    const gap=()=>{
+      document.querySelector('#guest').object3D.updateMatrixWorld(true);
+      const h=bones.RightForearm.localToWorld(new T.Vector3(0,-0.27,0)).applyMatrix4(inv);
+      return +Math.hypot(h.y-(1.17+bar.dy),h.z-(-0.71+bar.dz)).toFixed(3);
+    };
+    const out={};
+    for(const [k,dt] of [['top',0.8],['bottom',1.65]]) {A.tick(dt); out[k]={dy:+bar.dy.toFixed(3),dz:+bar.dz.toFixed(3),gap:gap()};}
+    A.stop({instant:true});
+    out.racked=bar.dy===0 && bar.dz===0;
+    return out;
+  });
+  console.log('Bench-press bar:',JSON.stringify(bar497));
+  assert(Math.abs(bar497.top.dy)<0.01 && Math.abs(bar497.top.dz-0.11)<0.01 && Math.abs(bar497.bottom.dy+0.33)<0.01 && bar497.top.gap<0.1 &&
+    bar497.bottom.gap<0.1 && bar497.racked,`The bar comes off the hooks in the guest's hands, down to the chest and back on the hooks: ${JSON.stringify(bar497)}`);
+  console.log('Wardrobes, curtains, lamps, airflow and the bench-press bar OK');
   const programsAfter=await page.evaluate(()=>document.querySelector('a-scene').renderer.info.programs.length);
   assert(programsAfter===programs495,`No new shader programs (${programs495} -> ${programsAfter})`);
   console.log('Paces, drone HUD, night lighting, activities and villa rooms OK');

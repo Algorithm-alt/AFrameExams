@@ -560,6 +560,9 @@
 
     tick: function (time, dtMs) {
       this.camera.checkLock();
+      // v4.9.7: wardrobe doors and curtains on the move, air-conditioner airflow (also
+      // while the drone flies or a panel is open).
+      R.activities?.animate?.(Math.max(0,Math.min(dtMs||16,80))/1000);
       if (!this.data.enabled || R.ui.blocked()) return;
       const dt=Math.max(0,Math.min(dtMs||16,80))/1000;
       if (!dt) return;

@@ -21,6 +21,11 @@
  *  - Toggles (air conditioning, fan, towel) are one press: the guest reaches out and
  *    the object changes; nothing else moves.
  *
+ * v4.9.7 adds wardrobes whose doors swing open, curtains that draw (pairs together),
+ * table and floor lamps that switch, cool airflow from a running air conditioner, and
+ * a bench-press bar that leaves its hooks in the guest's hands. Moving parts are drawn
+ * here, per building (attach() / mount()), not in the merged furniture.
+ *
  * guest.glb has only Idle / Walk / Run clips, so the poses are built here: joint
  * angles in the guest's sagittal plane (rotation about the bone x axes; the rig's
  * bones are axis-aligned at rest, facing -z), with a two-bone solver placing feet,
@@ -73,6 +78,19 @@
     kitchenRun: (w = 4.4) => ({ kind: 'cook', pts: [[-w / 2 + 0.64 + (w - 0.64) * 0.75, -0.66]], face: 180, work: 0.92, label: 'Cook at the hob', leave: 'Turn off the hob' }),
     towelBasket: () => ({ kind: 'toggle', toggle: 'towel', reach: 1.6 }),
     airCon: () => ({ kind: 'toggle', toggle: 'airCon', pts: [[0, -1.3]], reach: 2.1 }),
+    // Moving furniture (`pivots`: each moving part's hinge or fixed edge, kit coordinates;
+    // `hit` and `tag`: the point a click aims at and the E tag's place, kit coordinates).
+    wardrobe: (w = 2.0, h = 2.3, d = 0.6) => ({
+      kind: 'toggle', toggle: 'wardrobe', pts: [[0, -d / 2 - 0.05]], reach: 1.8, hit: [0, 1.2, -d / 2], hitR: 0.85, tag: [0, h - 0.15, -d / 2 - 0.1],
+      pivots: { doorL: [-w / 2, 0, -d / 2 - 0.022], doorR: [w / 2, 0, -d / 2 - 0.022] },
+    }),
+    tableLamp: () => ({ kind: 'toggle', toggle: 'lamp', reach: 1.6, hit: [0, 0.44, 0], hitR: 0.3, tag: [0, 0.8, 0], on: true }),
+    floorLamp: () => ({ kind: 'toggle', toggle: 'lamp', reach: 1.6, hit: [0, 1.54, 0], hitR: 0.35, tag: [0, 1.95, 0], on: true }),
+    // Only panels given a drawn width (`span`) can be drawn.
+    curtain: (w = 1.0, h = 3.2, folds = 6, span = 0) => span ? {
+      kind: 'toggle', toggle: 'curtain', reach: 1.5, span, cw: w, height: h,
+      pivots: { cloth: [-Math.sign(span) * w / 2, 0, 0] },
+    } : null,
   };
 
   const anchors = [];
@@ -80,14 +98,19 @@
   // yaw on it, and for benches without a back the yaw for the other side. `o` (from
   // furn()'s `act` option) overrides fields: the floor `y` for kits placed on a
   // counter or a wall, and `serve` for a drink brought to a counter stool.
+  // Returns the anchors added (js/builders.js hands a kit's moving parts to the first).
   function register([name, ...args], x, y, z, yaw = 0, o = {}) {
     const make = SPECS[name];
-    if (!make) return;
-    const s = make(...args), c = Math.cos(yaw * rad), n = Math.sin(yaw * rad);
+    if (!make) return [];
+    const s = make(...args);
+    if (!s) return [];
+    const c = Math.cos(yaw * rad), n = Math.sin(yaw * rad);
+    const world = ([kx, ky, kz]) => [x + kx * c + kz * n, y + ky, z - kx * n + kz * c];
     const floor = o.y ?? y;
     const pts = s.pts || (s.seats || [0]).map((sx) => [sx, s.z || 0]);
+    const out = [];
     for (const [sx, sz] of pts) {
-      add({
+      const a = add({
         name, kind: s.kind, label: s.label, leave: s.leave, recline: s.recline || 0, either: !!s.either,
         x: x + sx * c + sz * n, z: z - sx * n + sz * c, y: floor, seat: y + (s.seat || 0),
         yaw: (yaw + (s.face || 0)) * rad,
@@ -96,9 +119,20 @@
         foot: s.foot, work: s.work !== undefined ? y - floor + s.work : undefined, hold: s.hold, effect: s.effect,
         toggle: s.toggle, reach: s.reach,
         kit: { x, y, z, yaw, args },
+        pivots: s.pivots, hit: s.hit && world(s.hit), hitR: s.hitR, tag: s.tag && world(s.tag), on: s.on,
         ...o, y: floor,
       });
+      if (s.span) {
+        // A curtain: the cloth runs from its outer edge across its width (open) or the
+        // drawn width (drawn). E and clicks find it anywhere along the cloth.
+        const outer = -Math.sign(s.span) * s.cw / 2, edge = world([outer, 0, 0]);
+        const open = world([outer + Math.sign(s.span) * s.cw, 0, 0]), drawn = world([outer + s.span, 0, 0]);
+        Object.assign(a, { span: s.span, cw: s.cw, height: s.height, segs: [[edge[0], edge[2], open[0], open[2]], [edge[0], edge[2], drawn[0], drawn[2]]] });
+        a.seg = a.segs[0];
+      }
+      out.push(a);
     }
+    return out;
   }
   // Any anchor: {name, kind, label, x, z, y (floor), seat, yaw (radians), ...}.
   function add(a) {
@@ -206,12 +240,16 @@
       P.legs = [foot, foot];
       P.legOpen = 0.28;
       P.foot = 1;
-      // Hands under the racked bar (kit z -0.71), pressing on a slow rep.
-      const lift = 0.5 - 0.5 * Math.cos(t * 1.9);
-      const bar = -0.71 - a.kz;
-      const arm = reach([bar + 0.03, 0.86 + 0.27 * lift]);
+      // v4.9.7: the bar moves with the hands. Over the first 0.8 s it comes off the
+      // J-hooks (kit z -0.71, 1.17 m) to arm's length over the shoulders, then slow reps
+      // lower it to the chest and press it back up. P.bar is its offset from the hooks.
+      const out = T.MathUtils.smoothstep(t, 0, 0.8);
+      const lift = t < 0.8 ? 1 : 0.5 + 0.5 * Math.cos((t - 0.8) * 1.9);
+      const barZ = -0.71 + 0.11 * out + 0.15 * (1 - lift), barY = 1.17 - 0.33 * (1 - lift);
+      const arm = reach([barZ - a.kz, barY - 0.02]);
       P.arms = [arm, arm];
       P.open = 0.42;
+      P.bar = [barZ + 0.71, barY - 1.17];
     } else if (kind === 'curl') {
       stand();
       // Alternating curls: the upper arm stays by the side, the forearm lifts.
@@ -450,6 +488,160 @@
     }
   }
 
+  // --- moving furniture: wardrobe doors, curtains, lamp shades, the bench-press bar --
+  // js/builders.js hands each kit's moving parts to its anchor (attach()) instead of
+  // merging them. mount() draws them per building and finish as one single-instance
+  // mesh each, like the merged furniture (so no new shader program), in a group that
+  // interior-visibility shows and hides with the building. A change rebuilds that
+  // building's few small meshes (a few thousand vertices).
+  const movers = [], rooms = new Map(), animating = new Set();
+  const M1 = new T.Matrix4(), M2 = new T.Matrix4(), M3 = new T.Matrix4(), M4 = new T.Matrix4();
+  function attach(a, { matrix, room, parts }) {
+    const m = { anchor: a, matrix: matrix.clone(), room, v: 0, target: 0, parts: {} };
+    for (const [name, items] of Object.entries(parts)) {
+      m.parts[name] = { items, pivot: a.pivots?.[name] || [0, 0, 0], ry: 0, sx: 1, sz: 1, dy: 0, dz: 0 };
+    }
+    a.mover = m;
+    movers.push(m);
+    return m;
+  }
+  function mount(root) {
+    for (const m of movers) {
+      const id = m.room || 'outdoors';
+      if (!rooms.has(id)) {
+        const group = new T.Group();
+        group.name = 'movers:' + id;
+        if (m.room) group.userData.moverRoom = m.room;
+        root.add(group);
+        rooms.set(id, { group, meshes: new Map(), movers: [], dirty: true });
+      }
+      m.home = rooms.get(id);
+      m.home.movers.push(m);
+    }
+    flush();
+  }
+  // Part matrix: the kit's placement, then about the part's pivot a lift (dy, dz),
+  // a turn about y (ry) and a stretch (sx, sz).
+  function partMatrix(m, p) {
+    const [px, py, pz] = p.pivot;
+    return new T.Matrix4().copy(m.matrix)
+      .multiply(M1.makeTranslation(px, py + p.dy, pz + p.dz))
+      .multiply(M2.makeRotationY(p.ry))
+      .multiply(M3.makeScale(p.sx, 1, p.sz))
+      .multiply(M4.makeTranslation(-px, -py, -pz));
+  }
+  function rebuild(home) {
+    home.dirty = false;
+    const byKey = new Map();
+    for (const m of home.movers) {
+      // A lamp switched off: its shade in the plain linen finish (no glow).
+      const off = m.anchor.toggle === 'lamp' && !m.anchor.on;
+      for (const p of Object.values(m.parts)) {
+        const matrix = partMatrix(m, p);
+        for (const it of p.items) {
+          const mat = off ? 'fabricIvory' : it.mat;
+          const fam = R.materials.family(mat), key = fam ? fam.material : mat;
+          if (!byKey.has(key)) byKey.set(key, []);
+          byKey.get(key).push({ geometry: it.geometry, matrix, color: fam && fam.color });
+        }
+      }
+    }
+    for (const [key, mesh] of home.meshes) if (!byKey.has(key)) mesh.visible = false;
+    for (const [key, items] of byKey) {
+      const geometry = R.furniture.merge(items);
+      let mesh = home.meshes.get(key);
+      if (mesh) {
+        mesh.geometry.dispose();
+        mesh.geometry = geometry;
+        if (mesh.boundingSphere) mesh.boundingSphere = null;   // recomputed from the new geometry when culled
+      } else {
+        mesh = new T.InstancedMesh(geometry, R.materials.get(key), 1);
+        mesh.setMatrixAt(0, IDENT);
+        mesh.instanceColor = new T.InstancedBufferAttribute(new Float32Array([1, 1, 1]), 3);
+        mesh.receiveShadow = true;
+        mesh.castShadow = false;
+        mesh.name = 'movers:' + key;
+        home.group.add(mesh);
+        home.meshes.set(key, mesh);
+      }
+      mesh.visible = true;
+    }
+  }
+  function flush() {
+    for (const home of rooms.values()) if (home.dirty) rebuild(home);
+  }
+  // Doors swing 95 degrees open; a curtain stretches from its outer edge to its drawn
+  // width, its folds easing out a little.
+  function setMover(m) {
+    const a = m.anchor, v = m.v, e = v * v * (3 - 2 * v);
+    if (a.toggle === 'wardrobe') {
+      m.parts.doorL.ry = 95 * rad * e;
+      m.parts.doorR.ry = -95 * rad * e;
+    } else if (a.toggle === 'curtain') {
+      m.parts.cloth.sx = 1 + (Math.abs(a.span) / a.cw - 1) * e;
+      m.parts.cloth.sz = 1 - 0.4 * e;
+    }
+    if (m.home) m.home.dirty = true;
+  }
+  // The bench-press bar, [dz, dy] from its hooks (kit axes); [0, 0] racks it.
+  function moveBar(a, [dz, dy]) {
+    const bar = a.mover?.parts.bar;
+    if (!bar || (bar.dz === dz && bar.dy === dy)) return;
+    bar.dz = dz; bar.dy = dy;
+    if (a.mover.home) { a.mover.home.dirty = true; flush(); }
+  }
+  function moveTo(a, open) {
+    const m = a.mover;
+    if (!m) return;
+    m.target = open ? 1 : 0;
+    animating.add(m);
+  }
+
+  // Cool air from a running air conditioner: faint streaks fanning forward and down
+  // from the louvre (kit coordinates), drifting along in the fountain-jet finish.
+  const FLOW = { dir: new T.Vector3(0, -0.5, -1).normalize(), gap: 0.15 };
+  function airflow() {
+    const geos = [], d = FLOW.dir, tilt = Math.atan2(-d.y, -d.z);
+    const rnd = (i) => { const s = Math.sin(i * 91.7 + 17.3) * 43758.5453; return s - Math.floor(s); };
+    for (let i = 0; i < 11; i++) {
+      const x0 = -0.35 + i * 0.07;
+      for (let k = 0; k < 9; k++) {
+        const s = k * FLOW.gap + rnd(i * 13 + k) * 0.09, len = 0.1 - k * 0.007;
+        const b = new T.BoxGeometry(0.009, 0.009, len).toNonIndexed();
+        b.rotateX(-tilt);
+        b.translate(x0 * (1 + 0.35 * s), -0.03 + d.y * s, -0.22 + d.z * s);
+        geos.push(b);
+      }
+    }
+    let n = 0;
+    for (const g of geos) n += g.attributes.position.count;
+    const pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3);
+    let o = 0;
+    for (const g of geos) { pos.set(g.attributes.position.array, o * 3); nrm.set(g.attributes.normal.array, o * 3); o += g.attributes.position.count; g.dispose(); }
+    const geo = new T.BufferGeometry();
+    geo.setAttribute('position', new T.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new T.BufferAttribute(nrm, 3));
+    const mesh = new T.Mesh(geo, R.materials.get('waterJet'));
+    mesh.frustumCulled = false;
+    return mesh;
+  }
+  const flows = new Set();
+  let flowTime = 0;
+
+  // Every frame (js/navigation.js): doors and curtains on the move, and the airflow.
+  function animate(dt) {
+    for (const m of animating) {
+      const step = dt / (m.anchor.toggle === 'curtain' ? 1.6 : 0.8);
+      m.v = m.target > m.v ? Math.min(m.target, m.v + step) : Math.max(m.target, m.v - step);
+      setMover(m);
+      if (m.v === m.target) animating.delete(m);
+    }
+    flowTime += dt;
+    const s = (flowTime * 0.55) % FLOW.gap;
+    for (const f of flows) f.position.copy(FLOW.dir).multiplyScalar(s);
+    flush();
+  }
+
   // --- toggles: air conditioning, the ceiling fan, a towel ------------------------
   const TOGGLES = {
     airCon: {
@@ -459,9 +651,42 @@
         if (!a.fx) {
           const k = a.kit;
           a.fx = place(kitProp([{ spec: 'airConFlap' }]), k.x, k.y, k.z, k.yaw * rad);
+          a.fx.userData.flow = airflow();
+          a.fx.add(a.fx.userData.flow);
         }
         a.fx.visible = a.on;
+        if (a.on) flows.add(a.fx.userData.flow); else flows.delete(a.fx.userData.flow);
         return a.on ? 'Air conditioning on · cooling to 22 °C' : 'Air conditioning off';
+      },
+    },
+    wardrobe: {
+      label: (a) => a.on ? 'Close the wardrobe' : 'Open the wardrobe',
+      use(a) {
+        a.on = !a.on;
+        moveTo(a, a.on);
+        return a.on ? 'Wardrobe open' : 'Wardrobe closed';
+      },
+    },
+    lamp: {
+      label: (a) => a.on ? 'Switch off the lamp' : 'Switch on the lamp',
+      use(a) {
+        a.on = !a.on;
+        if (a.mover?.home) { a.mover.home.dirty = true; flush(); }
+        return a.on ? 'Lamp on' : 'Lamp off';
+      },
+    },
+    // Curtains sharing a `pair` (two panels meeting across one stretch of glazing) draw
+    // and open together.
+    curtain: {
+      label: (a) => a.on ? 'Open the curtains' : 'Draw the curtains',
+      use(a) {
+        const on = !a.on;
+        for (const b of a.pair ? anchors.filter((x) => x.pair === a.pair) : [a]) {
+          b.on = on;
+          b.seg = b.segs[on ? 1 : 0];
+          moveTo(b, on);
+        }
+        return on ? 'Curtains drawn' : 'Curtains open';
       },
     },
     fan: {
@@ -547,6 +772,11 @@
     return { x: cx, z: cz, d: Math.hypot(p.x - cx, p.z - cz) };
   }
 
+  // The point of a segment [x0, z0, x1, z1] closest to p, as [x, z].
+  function segPoint([x0, z0, x1, z1], p) {
+    const dx = x1 - x0, dz = z1 - z0, t = T.MathUtils.clamp(((p.x - x0) * dx + (p.z - z0) * dz) / (dx * dx + dz * dz || 1), 0, 1);
+    return [x0 + dx * t, z0 + dz * t];
+  }
   // The best anchor for a guest standing at `p` and looking along `yaw` (camera).
   function nearest(p, yaw) {
     let best = null, score = Infinity;
@@ -557,7 +787,7 @@
         const e = poolEdge(a, p);
         if (e.d < 0.05 || p.y < a.water - 0.2) continue;
         ax = e.x; az = e.z;
-      }
+      } else if (a.seg) [ax, az] = segPoint(a.seg, p);   // a curtain: anywhere along the cloth
       if (Math.abs(p.y - a.y) > RISE && !a.zone) continue;
       const dx = ax - p.x, dz = az - p.z, d = Math.hypot(dx, dz);
       if (d > (a.reach || (a.zone ? 1.3 : REACH))) continue;
@@ -603,7 +833,19 @@
         if (x > a.zone[0] && x < a.zone[1] && z > a.zone[2] && z < a.zone[3] && t < dist) { best = a; dist = t; }
         continue;
       }
-      if (a.kind === 'toggle' && a.kit && a.toggle === 'airCon') at.set(a.kit.x, a.kit.y + 0.15, a.kit.z);
+      if (a.seg) {
+        // A curtain: where the ray crosses the cloth's vertical plane, within its width and drop.
+        const [x0, z0, x1, z1] = a.seg, nx = z1 - z0, nz = x0 - x1, den = dir.x * nx + dir.z * nz;
+        if (Math.abs(den) < 1e-6) continue;
+        const t = ((x0 - origin.x) * nx + (z0 - origin.z) * nz) / den;
+        if (t <= 0 || t > dist) continue;
+        const x = origin.x + dir.x * t, y = origin.y + dir.y * t, z = origin.z + dir.z * t;
+        const u = ((x - x0) * (x1 - x0) + (z - z0) * (z1 - z0)) / ((x1 - x0) ** 2 + (z1 - z0) ** 2);
+        if (u >= -0.05 && u <= 1.05 && y > a.y && y < a.y + a.height) { best = a; dist = t; }
+        continue;
+      }
+      if (a.hit) at.set(a.hit[0], a.hit[1], a.hit[2]);
+      else if (a.kind === 'toggle' && a.kit && a.toggle === 'airCon') at.set(a.kit.x, a.kit.y + 0.15, a.kit.z);
       else if (a.toggle === 'fan') at.set(a.x, a.y + 3.44, a.z - 0.6);
       else if (a.kind === 'toggle') at.set(a.x, a.y + 0.3, a.z);
       else if (STANDING.has(a.kind)) {
@@ -611,7 +853,7 @@
         at.set(a.x - Math.sin(a.yaw) * 0.45, a.y + (a.work ?? 0.9), a.z - Math.cos(a.yaw) * 0.45);
       } else if (a.kind === 'shower') at.set(a.x, a.y + 1.0, a.z);
       else at.set(a.x, a.seat + 0.15, a.z);
-      const r = a.toggle === 'fan' ? 0.9 : 0.6;
+      const r = a.hitR || (a.toggle === 'fan' ? 0.9 : 0.6);
       const t = at.clone().sub(origin).dot(dir);
       if (t <= 0 || t > dist) continue;
       const miss = at.clone().sub(origin).addScaledVector(dir, -t).length();
@@ -715,6 +957,7 @@
         for (const [name, q] of Object.entries(map.rest.turn)) map[name].quaternion.copy(q);
       }
       hold(null);
+      moveBar(c.anchor, [0, 0]);
       const fx = c.anchor.fx;
       if (fx) fx.visible = false;
       if (!opts.stay) {
@@ -801,6 +1044,7 @@
     const map = bones();
     if (!map) return;
     const P = pose(c.anchor, c.t, c);
+    if (P.bar) moveBar(c.anchor, P.bar);
     const set = (bone, x, z = 0) => { bone.quaternion.setFromEuler(euler.set(x, 0, z)); };
     map.Pelvis.position.set(map.rest.pelvis.x, map.rest.pelvis.y + (P.y - RIG.pelvis), map.rest.pelvis.z);
     set(map.Pelvis, P.pelvis);
@@ -834,10 +1078,21 @@
 
   R.activities = {
     register, add, nearest, pick, start, stop, use, tick, overlay, steer, motion, state, pose, labelOf,
+    attach, mount, animate,
     clear: () => {
       for (const a of anchors) if (a.fx) a.fx.parent?.remove(a.fx);
       anchors.length = 0;
+      movers.length = 0;
+      animating.clear();
+      flows.clear();
+      for (const home of rooms.values()) home.group.parent?.remove(home.group);
+      rooms.clear();
     },
+    // Moving parts by building (tests): {room: {mesh keys and vertex counts}}.
+    movers: () => Object.fromEntries([...rooms].map(([id, h]) => [id, {
+      visible: h.group.visible,
+      meshes: Object.fromEntries([...h.meshes].filter(([, m]) => m.visible).map(([k, m]) => [k, m.geometry.attributes.position.count])),
+    }])),
     get anchors() { return anchors; },
     get active() { return !!current; },
     get leaving() { return !!current?.leaving; },

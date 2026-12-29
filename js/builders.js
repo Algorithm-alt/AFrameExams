@@ -145,12 +145,31 @@
       const k = R.furniture.kit(spec), c = Math.cos(yaw*rad), s = Math.sin(yaw*rad);
       // v4.9.5: seats, beds, loungers and gym stations become activity anchors (js/activities.js).
       // v4.9.6: `act` adjusts the anchor (the floor under a wall unit, a drink served).
-      if (o.activity !== false) R.activities?.register(Array.isArray(spec) ? spec : [spec], x, y, z, yaw, o.act);
+      const anchors = o.activity !== false ? R.activities?.register(Array.isArray(spec) ? spec : [spec], x, y, z, yaw, o.act) : null;
       const matrix = new T.Matrix4().makeRotationY(yaw*rad).setPosition(x,y,z);
       const room = roomAt(zone,x,z);   // Stage 2C: indoors in this building, or null
+      // v4.9.7: a kit's moving parts (wardrobe doors, drawable curtains, lamp shades, the
+      // bench-press bar) are drawn by js/activities.js, which moves them, when its anchor
+      // takes them; they then stay out of the merged furniture.
+      const moving = {};
+      if (k.moving && anchors?.length) {
+        const parts = {};
+        for (const [name,slots] of Object.entries(k.moving)) {
+          parts[name] = slots.filter(sl => k.slots[sl]).map(sl => ({geometry:k.slots[sl].geometry, mat:(o.mats && o.mats[sl]) || k.mats[sl]}));
+          for (const sl of slots) moving[sl] = true;
+        }
+        R.activities.attach(anchors[0], {matrix, room, outdoor:OUTDOOR.has(zone), parts});
+      }
       for (const [slot,{geometry,size,centre}] of Object.entries(k.slots)) {
         const mat = (o.mats && o.mats[slot]) || k.mats[slot];
         const loose = k.loose.includes(slot);
+        if (moving[slot]) {
+          if (!loose && o.index !== false) {
+            const [ox,oy,oz] = centre;
+            indexBox(mat,x+ox*c+oz*s,y+oy,z-ox*s+oz*c,size[0],size[1],size[2],yaw);
+          }
+          continue;
+        }
         // Finishes of one family share a material, tinted per vertex (js/materials.js).
         const fam = R.materials.family(mat), group = fam ? fam.material : mat;
         const key = zone + ':' + group;
@@ -2015,7 +2034,7 @@
       // Console, lamp and vase, moved from the back wall.
       furn(['desk',1.8,0.45],lx-4.9,fl,-68.415,180);
       block(lx-4.9,-68.415,1.8,0.45,'cabinet');
-      furn('tableLamp',lx-5.5,1.07,-68.45);
+      furn('tableLamp',lx-5.5,1.07,-68.45,0,{act:{y:fl}});
       furn('vase',lx-4.3,1.07,-68.415);
     }
     function villas() {
@@ -2104,7 +2123,7 @@
       for (const s of sides) {
         furn('nightstand',gx+s*1.45,0.31,-71.38,180);
         block(gx+s*1.45,-71.38,0.6,0.45,'table');
-        furn('tableLamp',gx+s*1.45,0.92,-71.42);
+        furn('tableLamp',gx+s*1.45,0.92,-71.42,0,{act:{y:0.31}});   // v4.9.7: switched from the floor
       }
       furn(['bench',1.5,0.42],gx,0.31,-69.15);
       block(gx,-69.15,1.5,0.42,'bench');
@@ -2112,7 +2131,7 @@
       furn(['desk',1.3,0.6],-23.05,0.31,-66.2,90);
       block(-23.05,-66.2,0.6,1.3,'desk');
       chair(-23.85,0.31,-66.2,-90,'fabricSand');
-      furn('tableLamp',-23.0,1.07,-66.7);
+      furn('tableLamp',-23.0,1.07,-66.7,0,{act:{y:0.31}});
       furn('tableDecor',-23.05,1.07,-66.0,90);
       // Living area by the west glazing: sofa, coffee table, armchair, floor lamp.
       box('rugTeal',-33.4,0.315,-63.6,3.8,0.02,2.9);
@@ -2126,8 +2145,16 @@
       furn('floorLamp',-35.9,0.31,-61.5);
       // Linen curtains gathered at the corners of the glazing (Stage 3: none in the
       // bathroom corner, which has a privacy screen).
-      for (const s of sides) for (const z of [-71.25,-60.85]) if (s<0 || z>-70) furn(['curtain',0.9,3.25],gx+s*6.82,0.31,z,90);
-      for (const x of [-35.95,-23.05]) furn(['curtain',0.9,3.25],x,0.31,-60.4);
+      // v4.9.7: they draw. The two west panels meet over the west glazing, short of the
+      // bedroom screen (z -67.31) and the tea cabinet (from z -65.5); the east panel
+      // stops short of the bathroom wall; the front pair closes each glazed bay,
+      // leaving the doorway (x -30.35..-28.65) clear. Spans run along each kit's x.
+      // The side panels hang 4 cm further in (x 6.78 / 6.79 out), so the folds clear
+      // the window sills (inner face 6.85 out) and, drawn, the desk (from 6.75).
+      for (const [s,z,span] of [[-1,-71.25,-4.2],[-1,-60.85,5.0],[1,-60.85,6.5]]) {
+        furn(['curtain',0.9,3.25,8,span],gx+s*(s<0?6.78:6.79),0.31,z,90,{act:s<0?{pair:'gardenWest'}:{}});
+      }
+      for (const [x,span] of [[-35.95,5.9],[-23.05,-5.9]]) furn(['curtain',0.9,3.25,8,span],x,0.31,-60.4,0,{act:{pair:'gardenFront'}});
       gardenVillaInterior();
       // G1: the fan's downrod now reaches the beam between the trusses' king posts.
       cyl('metalDark',gx,4.33,-66.0,0.04,1.16);
@@ -2272,7 +2299,7 @@
       furn('floorLamp',lx-6.1,0.31,-63.55);
       // Stage 3: the console, lamp and vase move to the shower room's north wall, and
       // the rear west curtain gives way to its privacy screen (lagoonVillaInterior()).
-      furn(['curtain',0.9,3.0],lx-6.35,0.31,-60.7,90);
+      furn(['curtain',0.9,3.0,8,2.9],lx-6.32,0.31,-60.7,90);   // v4.9.7: draws to the floor lamp, clear of the sill
       lagoonVillaInterior(lx);
       // Dining for four west of the staircase, under a rattan pendant.
       const diningX=lx+1.7;
@@ -2300,7 +2327,7 @@
       furn('bed',lx,3.89,-68.85,180,{mats:{headboard:'fabricTeal',throw:'fabricSand',accent:'fabricRust'}});
       for (const s of sides) {
         furn('nightstand',lx+s*1.45,3.89,-69.78,180);
-        furn('tableLamp',lx+s*1.45,4.5,-69.82);
+        furn('tableLamp',lx+s*1.45,4.5,-69.82,0,{act:{y:3.89}});
       }
       furn(['bench',1.5,0.42],lx,3.89,-67.45);
       const wardrobe=lx-5.45, reading=lx-4.2, sideTable=lx-3.25, writing=lx+5.45, seat=lx+4.65;
@@ -2309,8 +2336,9 @@
       furn(['cafeTable',0.25,0.5],sideTable,3.89,-62.2);
       furn(['desk',1.2,0.55],writing,3.89,-69.6,90);
       chair(seat,3.89,-69.6,-90,'fabricTeal');
-      furn('tableLamp',writing,4.65,-70.0);
-      for (const x of [lx-5.2,lx-0.15]) furn(['curtain',0.9,2.55],x,3.89,-61.28);
+      furn('tableLamp',writing,4.65,-70.0,0,{act:{y:3.89}});
+      // v4.9.7: the pair meets in the middle of the west pane.
+      for (const [x,span] of [[lx-5.2,2.975],[lx-0.15,-2.975]]) furn(['curtain',0.9,2.55,8,span],x,3.89,-61.28,0,{act:{pair:'lagoonUpper'}});
       // v4.9.6: air conditioning in the upstairs suite (back wall, ceiling 6.79 m) and
       // downstairs on the shower room's north wall, facing the living room.
       airCon(lx+3.2,6.19,-71.275,180,3.89);
@@ -3475,6 +3503,9 @@
         merged.name='furniture:'+key;
         root.add(merged);
       }
+      // v4.9.7: moving furniture parts, one group per building (userData.moverRoom),
+      // shown and hidden with its interior by interior-visibility.
+      R.activities?.mount?.(root);
       this.el.setObject3D('scenery',root);
       R.builders.batches.clear();
       if (R.builders.furniture) R.builders.furniture.clear();
@@ -3496,6 +3527,7 @@
     init() {
       const root = this.el.getObject3D('scenery');
       this.meshes = root ? root.children.filter(o => o.userData.interior) : [];
+      this.movers = root ? root.children.filter(o => o.userData.moverRoom) : [];   // v4.9.7
       this.shown = Object.fromEntries(Object.keys(INTERIORS).map(id => [id, true]));
       this.distance = {};
       this.at = new T.Vector3();
@@ -3547,6 +3579,7 @@
         m.geometry.setDrawRange(start, end - start);
         m.visible = end > start;
       }
+      for (const g of this.movers) g.visible = !!this.shown[g.userData.moverRoom];
     },
     remove() {
       this.rig?.removeEventListener('resort-teleported', this.now);
