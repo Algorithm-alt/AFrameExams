@@ -53,6 +53,13 @@ body.mouse-look.first-view #cursor-tooltip:not([hidden]){display:flex;left:50%!i
 #tour-toast,#cursor-tooltip{position:absolute;pointer-events:none;padding:11px 18px;text-align:center}
 #tour-toast{left:50%;top:95px;transform:translateX(-50%);width:max-content;max-width:80vw}
 #cursor-tooltip{max-width:230px}
+/* v4.9.6: the floating "E · label" tag over the object E would use (js/interactions.js). */
+#act-hint{position:fixed;left:0;top:0;pointer-events:none;display:flex;align-items:center;gap:7px;padding:5px 11px 5px 6px;margin-top:-6px;
+  background:#092c25e6;border:1px solid #f3c96b99;border-radius:18px;color:#fff;font-weight:600;font-size:13px;line-height:1.2;white-space:nowrap;box-shadow:0 3px 14px #001d1940;will-change:transform}
+#act-hint[hidden]{display:none}
+#act-hint kbd{font:inherit;color:var(--gold);border:1px solid;border-radius:5px;padding:0 5px}
+body.drone-mode #act-hint,body.tour-active #act-hint{display:none!important}
+@media(pointer:coarse){#act-hint kbd{display:none}#act-hint{padding-left:11px}}
 dialog,#info-panel{border:0;color:var(--ink);background:var(--cream);border-radius:22px;box-shadow:0 16px 50px #001d1944;width:min(450px,92vw)}
 #info-panel{position:absolute;top:92px;right:24px;bottom:92px;max-height:fit-content;overflow:auto;overscroll-behavior:contain}
 #info-photo{width:100%;display:block;aspect-ratio:2.25;object-fit:cover;background:var(--ink)}
@@ -90,7 +97,23 @@ dialog .dismiss:hover{background:#37665a}
 #hud #drone[aria-pressed="true"]{color:var(--ink);background:var(--gold)}
 #hud #perspective:disabled{opacity:.4;cursor:default;background:none;color:inherit}
 body.drone-mode #reticle,body.drone-mode #interact,body.drone-mode #control-hint,body.drone-mode #cursor-tooltip{display:none!important}
-#drone-hud{position:absolute;left:50%;bottom:96px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+/* Drone HUD (v4.9.5): a compact status chip at the top centre; the key list below it
+   fades after a few seconds (H or ? brings it back), and the places bar folds into
+   one Places button, so the view stays clear. */
+#drone-hud{position:absolute;left:50%;top:24px;transform:translateX(-50%);display:flex;flex-direction:column;align-items:center;gap:8px;pointer-events:none}
+.drone-keys{transition:opacity .6s,visibility 0s}
+.drone-keys.faded{opacity:0;visibility:hidden;transition:opacity .6s,visibility 0s .6s}
+#hud #drone-help{min-height:30px;width:30px;padding:0;font-size:13px;font-weight:700;border:1px solid #fff4;border-radius:50%}
+#hud #drone-help[aria-expanded="true"]{color:var(--ink);background:var(--gold)}
+body.drone-mode #tour-toast{top:122px}
+#places-toggle{display:none}
+body.drone-mode .hud-bottom>#places-toggle{display:flex;padding:14px 21px}
+body.drone-mode #places:not(.open){display:none}
+#places-toggle[aria-expanded="true"]{color:var(--ink);background:var(--gold)}
+#pace svg{color:var(--gold)}
+#hud #pace:hover svg{color:inherit}
+#pace span{display:inline-block;min-width:50px;text-align:left}
+body.drone-mode #pace{display:none}
 #drone-hud[hidden],#drone-frame[hidden],#drone-lift[hidden]{display:none}
 .drone-status{display:flex;align-items:center;gap:10px;padding:5px 6px 5px 15px;border-radius:24px;background:#092c25e6;border:1px solid #efd09466;box-shadow:0 4px 24px #001d1929;color:var(--ivory);white-space:nowrap;pointer-events:auto}
 .drone-mark{width:7px;height:7px;border-radius:50%;background:var(--gold);box-shadow:0 0 0 3px #efd09433}

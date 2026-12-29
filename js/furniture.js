@@ -747,6 +747,160 @@
     return { mats: { basket: 'rattan', white: 'towel', teal: 'towelTeal' }, loose: ['basket', 'white', 'teal'], slots: { basket, white, teal } };
   };
 
+  // --- villa bathrooms and tea station (Stage 3) -----------------------------
+  // Fronts face -z like the other kits. Finishes are existing villa finishes
+  // (ceramic, chrome, oak, walnut, marble), so they merge into the villa's meshes;
+  // only the mirror glass is a finish of its own.
+  // Freestanding bath, long axis x: thick rolled walls on a recessed plinth, an inner
+  // floor and a deck mixer on the -x end.
+  K.bathtub = (len = 1.7, w = 0.8, h = 0.58) => {
+    const body = [], inner = [], tap = [];
+    body.push(P.rbox(len - 0.12, 0.1, w - 0.12, 0.04, 0, 0.05, 0));
+    for (const s of sides) body.push(P.rbox(len, h - 0.08, 0.08, 0.035, 0, 0.08 + (h - 0.08) / 2, s * (w / 2 - 0.04)));
+    for (const s of sides) body.push(P.rbox(0.1, h - 0.08, w - 0.12, 0.04, s * (len / 2 - 0.05), 0.08 + (h - 0.08) / 2, 0));
+    inner.push(P.rbox(len - 0.18, 0.05, w - 0.14, 0.02, 0, 0.2, 0));
+    const tx = -len / 2 + 0.05;
+    tap.push(P.cyl(0.022, 0.022, 0.14, tx, h + 0.07, 0, 12));
+    tap.push(P.rod([tx, h + 0.13, 0], [tx + 0.17, h + 0.13, 0], 0.013, 8));
+    tap.push(P.cyl(0.017, 0.017, 0.04, tx + 0.17, h + 0.11, 0, 10));
+    return { mats: { body: 'ceramic', inner: 'ceramic', tap: 'chrome' }, loose: ['inner', 'tap'], slots: { body, inner, tap } };
+  };
+
+  // Floating oak vanity: drawer front with a shadow groove and pulls, marble top, a
+  // vessel basin and a deck mixer behind it.
+  K.vanity = (w = 1.2, d = 0.5) => {
+    const wood = [], groove = [], top = [], basin = [], chrome = [];
+    wood.push(P.rbox(w, 0.42, d - 0.02, 0.01, 0, 0.62, 0.01));
+    groove.push(P.box(w - 0.04, 0.006, 0.006, 0, 0.62, -d / 2 + 0.008));
+    for (const x of [-w / 4, w / 4]) chrome.push(P.box(0.16, 0.012, 0.018, x, 0.74, -d / 2 + 0.002));
+    top.push(P.box(w + 0.02, 0.04, d, 0, 0.85, 0));
+    basin.push(P.lathe([[0, 0], [0.14, 0], [0.19, 0.09], [0.2, 0.13], [0.18, 0.13], [0.16, 0.03], [0, 0.03]], 0, 0.87, -0.03, 24));
+    chrome.push(P.cyl(0.02, 0.02, 0.26, 0, 1.0, d / 2 - 0.08, 12));
+    chrome.push(P.rod([0, 1.12, d / 2 - 0.08], [0, 1.12, d / 2 - 0.25], 0.012, 8));
+    return {
+      mats: { wood: 'oak', groove: 'black', top: 'marble', basin: 'ceramic', chrome: 'chrome' },
+      loose: ['groove', 'basin', 'chrome'], slots: { wood, groove, top, basin, chrome },
+    };
+  };
+
+  // Close-coupled toilet: pedestal, bowl, seat and lid, cistern against the wall (+z)
+  // with a flush button. Footprint 0.4 x 0.66.
+  K.toilet = () => {
+    const china = [], seat = [], chrome = [];
+    china.push(P.rbox(0.24, 0.3, 0.38, 0.08, 0, 0.15, 0.03));
+    china.push(P.rbox(0.38, 0.14, 0.52, 0.07, 0, 0.32, -0.06));
+    china.push(P.rbox(0.38, 0.38, 0.17, 0.03, 0, 0.6, 0.245));
+    seat.push(P.rbox(0.38, 0.025, 0.48, 0.05, 0, 0.405, -0.07));
+    seat.push(P.rbox(0.37, 0.03, 0.46, 0.05, 0, 0.433, -0.07));
+    chrome.push(P.cyl(0.03, 0.03, 0.012, 0, 0.795, 0.245, 16));
+    return { mats: { china: 'ceramic', seat: 'ceramic', chrome: 'chrome' }, loose: ['seat', 'chrome'], slots: { china, seat, chrome } };
+  };
+
+  // Walk-in rain shower centred on its tray (tw x td), wall at +z: a stone tray with a
+  // linear drain, a ceiling-height arm and round head, and a mixer plate on the wall.
+  // The glass screens are architecture (js/builders.js).
+  K.rainShower = (tw = 1.3, td = 1.5, h = 2.25) => {
+    const tray = [], chrome = [];
+    tray.push(P.box(tw, 0.03, td, 0, 0.015, 0));
+    chrome.push(P.box(tw - 0.3, 0.005, 0.06, 0, 0.032, td / 2 - 0.12));
+    const wz = td / 2 - 0.01;
+    chrome.push(P.rod([0, h, wz], [0, h, 0.08], 0.012, 8));
+    chrome.push(P.cyl(0.17, 0.17, 0.016, 0, h - 0.012, 0.08, 28));
+    chrome.push(P.cyl(0.075, 0.075, 0.012, 0, 1.1, wz - 0.006, 20, 90, 0, 0));
+    chrome.push(P.rod([0, 1.1, wz - 0.012], [0, 1.1, wz - 0.07], 0.012, 8));
+    chrome.push(P.rod([0, 1.1, wz - 0.07], [0.08, 1.1, wz - 0.07], 0.01, 6));
+    return { mats: { tray: 'marble', chrome: 'chrome' }, loose: ['chrome'], slots: { tray, chrome } };
+  };
+
+  // Round wall mirror, its centre at the origin, facing -z, in a slim brass ring.
+  K.roundMirror = (r = 0.35) => {
+    const glass = [], frame = [];
+    glass.push(P.cyl(r, r, 0.012, 0, 0, 0, 40, 90, 0, 0));
+    frame.push(P.ring(r + 0.01, 0.014, 0, 0, 0, 0, 0));
+    return { mats: { glass: 'mirror', frame: 'gold' }, loose: ['glass', 'frame'], slots: { glass, frame } };
+  };
+
+  // Tea and coffee cabinet: walnut sideboard on a recessed plinth, two doors with brass
+  // pulls; on top a teak tray with cups, a kettle and two canisters.
+  K.teaCabinet = (w = 1.2, d = 0.45, h = 0.9) => {
+    const body = [], kick = [], groove = [], brass = [], tray = [], kettle = [], cups = [], jars = [];
+    body.push(P.rbox(w, h - 0.08, d, 0.01, 0, 0.08 + (h - 0.08) / 2, 0));
+    body.push(P.rbox(w + 0.02, 0.03, d + 0.02, 0.008, 0, h + 0.015, 0));
+    kick.push(P.box(w - 0.06, 0.08, d - 0.06, 0, 0.04, 0.03));
+    groove.push(P.box(0.006, h - 0.16, 0.006, 0, 0.08 + (h - 0.08) / 2, -d / 2 - 0.002));
+    for (const s of sides) brass.push(P.box(0.016, 0.22, 0.02, s * 0.05, h - 0.25, -d / 2 - 0.012));
+    const y = h + 0.03;
+    tray.push(P.rbox(0.5, 0.025, 0.3, 0.01, -0.24, y + 0.0125, 0));
+    for (let i = 0; i < 4; i++) cups.push(P.lathe([[0, 0], [0.03, 0], [0.038, 0.072]], -0.36 + (i % 2) * 0.11, y + 0.025, -0.06 + Math.floor(i / 2) * 0.12, 14));
+    kettle.push(P.lathe([[0, 0], [0.085, 0], [0.095, 0.08], [0.08, 0.17], [0.03, 0.2], [0, 0.2]], 0.3, y, 0, 20));
+    kettle.push(P.rod([0.38, y + 0.08, 0], [0.45, y + 0.15, 0], 0.012, 6));
+    kettle.push(P.rod([0.24, y + 0.2, 0], [0.22, y + 0.25, 0], 0.01, 6), P.rod([0.22, y + 0.25, 0], [0.36, y + 0.25, 0], 0.01, 6));
+    for (const [x, hh] of [[0.06, 0.16], [0.15, 0.12]]) jars.push(P.cyl(0.042, 0.042, hh, x, y + hh / 2, 0.1, 16));
+    return {
+      mats: { body: 'walnut', kick: 'black', groove: 'black', brass: 'gold', tray: 'teak', kettle: 'chrome', cups: 'ceramic', jars: 'ceramicDark' },
+      loose: ['kick', 'groove', 'brass', 'tray', 'kettle', 'cups', 'jars'], slots: { body, kick, groove, brass, tray, kettle, cups, jars },
+    };
+  };
+
+  // --- air conditioning and hand-held props (v4.9.6) ---------------------------
+  // Wall-mounted split air conditioner, wall at +z, its origin at the unit's bottom
+  // centre on the wall face: a rounded gloss-white casing (0.92 x 0.3 x 0.22) with a
+  // recessed front panel line, an intake grille on top, the outlet slot and its closed
+  // louvre underneath, and a small dark display. Ceramic and black finishes merge
+  // into the room's existing gloss and matte furniture meshes.
+  K.airCon = () => {
+    const shell = [], black = [];
+    shell.push(P.rbox(0.92, 0.3, 0.2, 0.05, 0, 0.16, -0.1));
+    shell.push(P.rbox(0.9, 0.22, 0.02, 0.01, 0, 0.18, -0.205));          // front panel
+    shell.push(P.box(0.8, 0.012, 0.075, 0, 0.022, -0.155, -8));          // closed louvre
+    black.push(P.box(0.86, 0.004, 0.004, 0, 0.295, -0.215));             // panel shadow line
+    black.push(P.box(0.82, 0.006, 0.09, 0, 0.012, -0.12));               // outlet slot
+    for (let i = 0; i < 9; i++) black.push(P.box(0.006, 0.004, 0.12, -0.36 + i * 0.09, 0.311, -0.09));
+    black.push(P.rbox(0.1, 0.035, 0.006, 0.01, 0.32, 0.1, -0.216));      // display
+    return { mats: { shell: 'ceramic', black: 'black' }, loose: ['black'], slots: { shell, black } };
+  };
+  // The louvre swung open (shown while the unit runs), on the same origin as airCon.
+  // A teal running light comes on beside the display.
+  K.airConFlap = () => ({
+    mats: { flap: 'ceramic', led: 'gymAccent' }, loose: ['flap', 'led'],
+    slots: { flap: [P.box(0.8, 0.012, 0.085, 0, -0.018, -0.205, 48)], led: [P.box(0.026, 0.012, 0.004, 0.23, 0.1, -0.219)] },
+  });
+  // A hex dumbbell held along x, its grip at the origin.
+  K.dumbbell = (r = 0.055) => {
+    const heads = [], grip = [];
+    for (const s of sides) heads.push(P.cyl(r, r, 0.07, s * 0.1, 0, 0, 6, 0, 0, 90));
+    grip.push(P.cyl(0.016, 0.016, 0.16, 0, 0, 0, 8, 0, 0, 90));
+    return { mats: { heads: 'castIron', grip: 'chrome' }, loose: ['heads', 'grip'], slots: { heads, grip } };
+  };
+  // A tumbler of juice with a straw (origin at its base).
+  K.drinkGlass = (juice = 'flowerGold') => ({
+    mats: { glass: 'crystal', juice, straw: 'flowerRed' }, loose: ['glass', 'juice', 'straw'],
+    slots: {
+      glass: [P.lathe(TUMBLER, 0, 0, 0, 16)],
+      juice: [P.cyl(0.03, 0.033, 0.075, 0, 0.042, 0, 14)],
+      straw: [P.rod([0.01, 0.03, 0], [0.03, 0.15, 0.01], 0.004, 5)],
+    },
+  });
+  // A cup of tea or coffee on a saucer (origin at its base).
+  K.teaCup = () => ({
+    mats: { china: 'ceramic', tea: 'walnut' }, loose: ['china', 'tea'],
+    slots: {
+      china: [P.cyl(0.07, 0.065, 0.01, 0, 0.005, 0, 18), P.lathe([[0, 0], [0.03, 0], [0.042, 0.065]], 0, 0.01, 0, 16),
+        P.ring(0.018, 0.005, 0.045, 0.045, 0, 0, 0)],
+      tea: [P.cyl(0.037, 0.037, 0.004, 0, 0.066, 0, 14)],
+    },
+  });
+  // A towel draped round the neck (origin at the base of the neck, chest towards -z).
+  K.towelDrape = () => {
+    const towel = [];
+    for (const s of sides) {
+      towel.push(P.rbox(0.1, 0.03, 0.2, 0.012, s * 0.1, 0.02, 0.0, 0, 0, s * -18));
+      towel.push(P.rbox(0.1, 0.42, 0.028, 0.012, s * 0.11, -0.19, -0.11, 4));
+    }
+    towel.push(P.rbox(0.18, 0.05, 0.03, 0.012, 0, 0.03, 0.1));
+    return { mats: { towel: 'towelTeal' }, loose: ['towel'], slots: { towel } };
+  };
+
   /* ------------------------------------------------------------------ cache */
   // Concatenate parts into one geometry (position, normal, uv, aoExt).
   function concat(parts) {

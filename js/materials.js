@@ -266,6 +266,12 @@
       color: '#bfe3ec', roughness: 0.05, metalness: 0.25, transparent: true, opacity: 0.24,
       side: 'double', depthWrite: false, sheen: 1.0,
     },
+    // v4.9.6: villa shower screens. glassRail's finish under its own key, so the chase
+    // camera can look in through them at a guest in the shower (js/player.js).
+    showerGlass: {
+      color: '#bfe3ec', roughness: 0.05, metalness: 0.25, transparent: true, opacity: 0.24,
+      side: 'double', depthWrite: false, sheen: 1.0,
+    },
     glassDark: {
       color: '#3c6b78', roughness: 0.08, metalness: 0.4, transparent: true, opacity: 0.42,
       side: 'double', depthWrite: false, sheen: 0.9, emissive: '#ffcb8a', emissiveIntensity: 0, live: true,

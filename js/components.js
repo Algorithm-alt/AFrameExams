@@ -334,14 +334,25 @@
 
     init: function () {
       this.base = null;
+      this.angle = 0;
+      this.rate = null;   // current speed (deg/s), easing to `speed` or to rest
     },
 
-    tick: function (time) {
-      if (!this.data.enabled) return;
+    // v4.9.6: the angle accumulates, so switching off (enabled: false, the villa fan's
+    // switch) winds the blades down over about two seconds and switching on winds them
+    // back up, without a jump.
+    tick: function (time, dt) {
       const obj = this.el.object3D;
       const axis = this.data.axis;
       if (this.base === null) this.base = obj.rotation[axis];
-      obj.rotation[axis] = this.base + (time * 0.001 * this.data.speed * Math.PI) / 180;
+      const target = this.data.enabled ? this.data.speed : 0;
+      if (this.rate === null) this.rate = target;
+      const step = Math.min(Math.max(dt || 0, 0), 100) * 0.001;
+      this.rate += (target - this.rate) * (1 - Math.exp(-1.6 * step));
+      if (Math.abs(this.rate) < 0.5 && target === 0) this.rate = 0;
+      if (!this.rate) return;
+      this.angle = (this.angle + this.rate * step) % 360;
+      obj.rotation[axis] = this.base + (this.angle * Math.PI) / 180;
     },
 
     remove: function () {
@@ -375,11 +386,12 @@
         sunGold: new THREE.Color('#ffa45c'),
         sunNight: new THREE.Color('#93a9d8'),
         hemiDay: new THREE.Color('#d6ebff'),
-        hemiNight: new THREE.Color('#22304f'),
+        // v4.9.5 night fill: moonlit blue sky, a green-grey bounce off the lawns.
+        hemiNight: new THREE.Color('#33466e'),
         gndDay: new THREE.Color('#7c8460'),
-        gndNight: new THREE.Color('#1e271e'),
+        gndNight: new THREE.Color('#2a3828'),
         ambDay: new THREE.Color('#fff4e8'),
-        ambNight: new THREE.Color('#33405c'),
+        ambNight: new THREE.Color('#46557a'),
         skyDayTint: new THREE.Color('#a1d4ff'),
         skyNightTint: new THREE.Color('#4a5878'),
         skyGoldTint: new THREE.Color('#ffd2a6'),
@@ -515,7 +527,8 @@
         }
         tmp.copy(C.sunNight).lerp(C.sunDay, s).lerp(C.sunGold, twilight * 0.85);
         light.color.copy(tmp);
-        light.intensity = 0.21 + s * 2.02 + twilight * 0.38;
+        // v4.9.5: a brighter moon at night (0.21 before); daylight is unchanged.
+        light.intensity = 0.55 + s * 1.68 + twilight * 0.38;
       }
 
       // --- hemisphere light ---
@@ -523,14 +536,15 @@
         const light = refs.hemi.components.light.light;
         light.color.copy(C.hemiNight).lerp(C.hemiDay, s);
         light.groundColor.copy(C.gndNight).lerp(C.gndDay, s);
-        light.intensity = 1.05 + s * 0.65 + twilight * 0.07;
+        // v4.9.5: more night sky fill (1.05 before), so lawns and roofs read at night.
+        light.intensity = 1.45 + s * 0.25 + twilight * 0.07;
       }
 
       // --- ambient light ---
       if (refs.ambient && refs.ambient.components.light) {
         const light = refs.ambient.components.light.light;
         light.color.copy(C.ambNight).lerp(C.ambDay, s);
-        light.intensity = 0.1 + s * 0.1;
+        light.intensity = 0.3 - s * 0.1;   // v4.9.5: 0.3 at night (0.1 before), 0.2 by day
       }
 
       // --- sky cross-fade & tint ---
@@ -567,7 +581,7 @@
       if (streetLamp) streetLamp.emissiveIntensity = 0.2 + dusk * 2.6;
       const pool = R.materials.getLive('lightPool');
       if (pool) {
-        pool.opacity = 0.62 * dusk;
+        pool.opacity = 0.8 * dusk;   // v4.9.5 (0.62 before)
         pool.visible = dusk > 0.01;
       }
       const cloud = R.materials.getLive('cloud');
@@ -611,7 +625,8 @@
       for (let i = 0; i < refs.nightLights.length; i++) {
         const item = refs.nightLights[i];
         if (item.el.components.light) {
-          item.el.components.light.light.intensity = item.base * (0.16 + 0.84 * night);
+          // v4.9.5: 1.4x brighter at night (0.16 + 0.84 night before), unchanged by day.
+          item.el.components.light.light.intensity = item.base * (0.16 + 1.24 * night);
         }
       }
     },

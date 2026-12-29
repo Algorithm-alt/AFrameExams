@@ -14,9 +14,13 @@
 
   const PLAYER_RADIUS = 0.38;
   const EYE_HEIGHT = 1.64;
-  // Third-person speeds stay at their refined values; first person tunes its own below.
-  const WALK_SPEED = 1.6;
-  const SPRINT_SPEED = 4.0;
+  // Walking pace levels, the same in both perspectives: [ and ], or the pace chip.
+  // Shift (or the joystick at its edge) doubles the selected pace.
+  const PACES = [{ name: 'Normal', speed: 2 }, { name: 'Fast', speed: 4 }, { name: 'Fastest', speed: 7 }];
+  const SHIFT = 2;
+  const START_PACE = 0;
+  const WALK_SPEED = PACES[START_PACE].speed;
+  const SPRINT_SPEED = WALK_SPEED * SHIFT;
   const BOUNDS = { minX: -56, maxX: 56, minZ: -76, maxZ: 62.5 };
   const START = { x: -5, z: 51.5, yaw: -0.18, pitch: 0.065 };
 
@@ -30,12 +34,11 @@
   // vertical extent. Colliders without one are ground-level (-1 to 3.4 m).
   const BODY = 1.8;
   const STEP = 0.45;   // highest rise the guest steps up (stairs are 0.2 m); also the snap-down limit
-  // First-person locomotion (starting values, tuned from fixed-step measurements):
-  // walk 1.9 m/s, forward run 4.3 m/s, strafing 85% and backpedalling 70% of walk.
-  // Running needs mostly-forward input. Acceleration and braking are linear in m/s²;
-  // sharp direction changes use the turn rate and airborne control is reduced.
+  // First-person locomotion: the selected pace (Shift doubles it), strafing 85% and
+  // backpedalling 70% of it. Shift needs mostly-forward input. Acceleration and braking
+  // are linear in m/s² (scaled up with the pace, see stepPhysics); sharp direction
+  // changes use the turn rate and airborne control is reduced.
   const FIRST = {
-    walk: 1.9, run: 4.3,
     side: 0.85, back: 0.70, runShare: 0.35,
     accel: 16, runAccel: 10, brake: 28, turn: 30, air: 0.4,
   };
@@ -325,8 +328,7 @@
   // --------------------------------------------------------------------------
   AFRAME.registerComponent('resort-walk', {
     schema: {
-      speed: { default: WALK_SPEED },
-      sprintSpeed: { default: SPRINT_SPEED },
+      pace: { default: START_PACE },
       enabled: { default: true },
     },
 
@@ -334,6 +336,12 @@
       this.keys = {};
       this.virtual = { x: 0, y: 0 };
       this.camera = new R.player.GuestCamera(this.el);
+      this.pace = START_PACE;
+      this.paceChip = document.getElementById('pace');
+      if (this.paceChip) {
+        this.paceChip.onclick = () => this.setPace((this.pace + 1) % PACES.length);
+      }
+      this.setPace(this.data.pace);
       this.reset(START);
 
       this.onKeyDown = (e) => {
@@ -345,10 +353,17 @@
         // Drone mode owns the keyboard (js/drone.js); the guest stays at rest.
         if (R.drone && R.drone.active) return;
         if (e.metaKey || e.ctrlKey || e.altKey) return;
+        if (e.code==='BracketLeft' || e.code==='BracketRight') {
+          e.preventDefault();
+          if (!e.repeat) this.setPace(this.pace + (e.code==='BracketRight' ? 1 : -1));
+          return;
+        }
         if (e.code==='KeyV' || e.code==='KeyE' || e.code==='Space') {
           if (e.code==='Space' && tag==='BUTTON' && e.target.matches(':focus-visible')) return;
           e.preventDefault();
           if (e.repeat) return;
+          // Sitting, lying or exercising: E, Space and V get up (E via interactions).
+          if (R.activities?.active && e.code!=='KeyE') { R.activities.stop(); return; }
           if (e.code==='KeyV') this.camera.setFirst(!this.camera.first);
           if (e.code==='KeyE') R.interactions.useNearby();
           if (e.code==='Space') this.jump();
@@ -373,6 +388,8 @@
     },
 
     reset: function (view) {
+      // A teleport (facility, tour, arrival) ends an activity where the view lands.
+      if (R.activities?.active) R.activities.stop({ stay: true, instant: true });
       this.vx=this.vy=this.vz=0;
       this.lean=0;
       this.grounded=true;
@@ -381,6 +398,17 @@
       this.moved=0;
       this.camera.reset(view);
       this.camera.guest.components?.['guest-motion']?.move(0,0,0,true);
+    },
+
+    // Walking pace level (0 Normal, 1 Fast, 2 Fastest), shown on the pace chip.
+    setPace: function (n) {
+      this.pace = Math.max(0, Math.min(PACES.length - 1, Math.round(Number(n) || 0)));
+      const chip = this.paceChip, name = PACES[this.pace].name;
+      if (chip) {
+        chip.querySelector('span').textContent = name;
+        chip.setAttribute('aria-label', `Walking speed ${name}, ${this.pace + 1} of ${PACES.length}. Select to change`);
+      }
+      return this.pace;
     },
 
     jump: function () {
@@ -413,7 +441,10 @@
         sprint=sprint&&forward>FIRST.runShare;
         pace=forward>=0?FIRST.side+(1-FIRST.side)*forward:FIRST.side+(FIRST.back-FIRST.side)*-forward;
       }
-      const base=first?(sprint?FIRST.run:FIRST.walk):(sprint?this.data.sprintSpeed:this.data.speed);
+      // Acceleration and braking scale with the pace, so Fast and Fastest reach their
+      // speed and stop in about the same time as Normal.
+      const walkSpeed=PACES[this.pace].speed, gain=walkSpeed/PACES[0].speed;
+      const base=walkSpeed*(sprint?SHIFT:1);
       const scale=base*pace/Math.max(1,input);
       // Camera-relative input in world space; its length is the requested speed.
       const wx=(c*moveX-s*moveZ)*scale, wz=(-s*moveX-c*moveZ)*scale;
@@ -448,14 +479,15 @@
           else if(now>.05&&dot<0) rate=FIRST.brake;       // reversing against travel
           else if(now>.05&&cos<.86) rate=FIRST.turn;      // sharp direction change
           else if(wanted<now-.02) rate=FIRST.brake;       // slowing (for example run to walk)
-          else if(now<FIRST.walk-.01) rate=FIRST.accel;   // walking pace or breakaway
-          else rate=wanted>FIRST.walk+.05?FIRST.runAccel:FIRST.accel;
+          else if(now<walkSpeed-.01) rate=FIRST.accel;    // walking pace or breakaway
+          else rate=wanted>walkSpeed+.05?FIRST.runAccel:FIRST.accel;
           if(!this.grounded) rate*=FIRST.air;
         } else {
           // Third person keeps its existing acceleration/braking rules.
           const firm=!accelerate||(tx*this.vx+tz*this.vz<0);
           rate=firm?THIRD.brake:THIRD.accel;
         }
+        rate*=gain;
         const step=rate*dt;
         if(delta<=step) {this.vx=tx; this.vz=tz;}
         else {this.vx+=ax*step/delta; this.vz+=az*step/delta;}
@@ -534,6 +566,29 @@
       const p=this.el.object3D.position, cam=this.camera, body=cam.guest.object3D;
       cam.smoothLook(dt);
       this.landing=0; this.moved=0;
+      // Sitting, lying or exercising (js/activities.js): the body holds its pose and
+      // physics waits; any movement input gets up.
+      const act=R.activities;
+      if (act?.active) {
+        const k=this.keys, v=this.virtual;
+        const input=k.KeyW||k.KeyA||k.KeyS||k.KeyD||k.ArrowUp||k.ArrowDown||k.ArrowLeft||k.ArrowRight||Math.hypot(v.x,v.y)>.25;
+        if (act.steerable) {
+          // v4.9.6: in the pool the movement keys swim (camera-relative, Shift faster).
+          const flying=R.drone && R.drone.active;
+          const mz=flying?0:(k.KeyW||k.ArrowUp?1:0)-(k.KeyS||k.ArrowDown?1:0)+v.y;
+          const mx=flying?0:(k.KeyD||k.ArrowRight?1:0)-(k.KeyA||k.ArrowLeft?1:0)+v.x;
+          const s=Math.sin(cam.yaw), c=Math.cos(cam.yaw), n=Math.max(1,Math.hypot(mx,mz));
+          act.steer((c*mx-s*mz)/n,(-s*mx-c*mz)/n,k.ShiftLeft||k.ShiftRight||Math.hypot(v.x,v.y)>.88);
+        } else if (input && !act.leaving && !(R.drone && R.drone.active)) act.stop();
+        this.acc=0; this.vx=this.vz=0;
+        act.tick(dt);
+        if (act.active) {
+          const m=act.motion?.();
+          cam.update(dt,false,m?m.speed:0,m?m.vx:0,m?m.vz:0);
+          R.interactions.updateNearby(time,cam);
+          return;
+        }
+      }
       const heading=body.rotation.y;
       this.acc+=dt;
       let steps=0;
@@ -551,6 +606,7 @@
       body.rotation.z=this.lean;
       // Accepted travel drives the walk/run animation phase; velocity drives its blend.
       cam.guest.components['guest-motion']?.move(dt,this.moved,speed);
+      act?.overlay?.(dt);   // v4.9.6: the reach towards a switch (air conditioning, fan, towel)
       cam.update(dt,false,speed,this.vx,this.vz);
       R.interactions.updateNearby(time,cam);
     },

@@ -43,7 +43,11 @@ async function run(browser) {
     const href=await link.evaluate(a=>a.hash);
     assert(await page.$(href),`Missing navigation target ${href}`);
     await link.evaluate(a=>a.scrollIntoView({block:'center',behavior:'instant'}));
-    await link.click();
+    // Lazy images can still shift the layout under the pointer; retry once, by name.
+    await link.click().catch(async e=>{
+      console.warn(`Link ${href} not clickable yet (${e.message}); retrying`);
+      await sleep(400); await link.evaluate(a=>a.scrollIntoView({block:'center',behavior:'instant'})); await link.click();
+    });
     await page.waitForFunction(h=>location.hash===h,{timeout:3000},href);
   }
   console.log(`Checked ${links.length} website links`);
@@ -259,7 +263,7 @@ async function run(browser) {
   await page.keyboard.down('w');
   await frame(); await frame();
   const walking=await controller();
-  assert(walking.animation==='Walk' && walking.speed>0 && walking.speed<2 && walking.weight>.5);
+  assert(walking.animation==='Walk' && walking.speed>0 && walking.speed<=2+1e-9 && walking.weight>.5);
   assert(walking.camera[2]<idle.camera[2]);
   await snapshot('walking');
   await page.keyboard.press('v'); await switched(); await frame();
@@ -408,7 +412,11 @@ async function run(browser) {
   await fromStart();
   const [chaseS]=await hold(['s'],1800);
   console.log('Chase S:',chaseS);
-  assert(chaseS.travel>1.8 && Math.abs(chaseS.yaw)<.05 && chaseS.yawStep<.01,'Backward travel must not rotate the camera');
+  // v4.9.5: the 2 m/s Normal pace (1.6 before) tows the lens slightly more while the
+  // guest pivots, so the bound is 0.07 rad (was 0.05). The per-frame step bound (0.01 rad)
+  // is now the same limit as a rate (0.6 rad/s = 0.01 rad per 60 Hz frame), so slow
+  // software-rendered frames do not inflate it.
+  assert(chaseS.travel>1.8 && Math.abs(chaseS.yaw)<.07 && chaseS.yawRate<.6,'Backward travel must not rotate the camera');
   assert(chaseS.heading>2.9,'Guest turns to face the camera when walking back');
   assert(chaseS.boomMin>3 && chaseS.behindMin>.9 && !chaseS.hidden && !chaseS.offscreen,'Arrival palm pinned or collapsed the camera');
   assert(chaseS.trunk>.05,'Lens entered a palm trunk');
@@ -488,7 +496,8 @@ async function run(browser) {
   assert(wallSamples.at(-1).z<17.2 && wallBack.boomMin<1,'Guest reached the wall and the boom retracted');
   assert(lensMinZ>16.4,'Camera passed through the reception wall');
   // The guest pivots to face the lens before walking back (a short real arc), so allow 0.05 rad.
-  assert(Math.abs(wallBack.yaw)<.05 && wallBack.yawStep<.01 && wallBack.liftStep<.2,'Camera snapped while retracting');
+  // v4.9.5: the per-frame yaw bound (0.01 rad) is applied as the same rate (0.6 rad/s).
+  assert(Math.abs(wallBack.yaw)<.05 && wallBack.yawRate<.6 && wallBack.liftStep<.2,'Camera snapped while retracting');
   await snapshot('wall-back');
   // Walking away from the wall: the boom opens out gently, never pops.
   const [leaveWall]=await hold(['w'],1800);
@@ -778,8 +787,8 @@ async function run(browser) {
   // (refused: backpedalling stays at its walking pace). yaw 0 looks along -z.
   const moves={};
   for(const [label,keys,dir,speed] of [
-    ['W',['KeyW'],[0,-1],1.9],['S',['KeyS'],[0,1],1.33],['A',['KeyA'],[-1,0],1.615],['D',['KeyD'],[1,0],1.615],
-    ['Shift+W',['KeyW','ShiftLeft'],[0,-1],4.3],['Shift+S',['KeyS','ShiftLeft'],[0,1],1.33],
+    ['W',['KeyW'],[0,-1],2.0],['S',['KeyS'],[0,1],1.4],['A',['KeyA'],[-1,0],1.7],['D',['KeyD'],[1,0],1.7],
+    ['Shift+W',['KeyW','ShiftLeft'],[0,-1],4.0],['Shift+S',['KeyS','ShiftLeft'],[0,1],1.4],
   ]) {
     await place(-5,48,0); await still();
     const s=await fp(keys,1300);
@@ -1071,10 +1080,10 @@ async function run(browser) {
     return res;
   },1/120);
   console.log('Deterministic fixed-step (120 Hz):',JSON.stringify(det));
-  assert(Math.abs(det.walk.v-1.9)<.002 && det.walk.t90>70 && det.walk.t90<150 && det.walk.stopMs>40 && det.walk.stopMs<120,'Deterministic walk ramp and stop');
-  assert(Math.abs(det.run.v-4.3)<.002 && det.run.t90>240 && det.run.t90<400 && det.run.leaveWalk>80 && det.run.leaveWalk<180,'Deterministic run ramp');
-  assert(Math.abs(det.v_S-1.33)<.002 && Math.abs(det.v_D-1.615)<.002 && Math.abs(det.v_shiftS-1.33)<.002 && Math.abs(det.v_shiftD-1.615)<.002,'First-person backpedal and strafe are slower than walking; Shift does not sprint backwards or sideways');
-  assert(Math.abs(det.v_WD-1.817)<.005 && Math.abs(det.v_SD-1.413)<.005,'First-person diagonal speeds');
+  assert(Math.abs(det.walk.v-2.0)<.002 && det.walk.t90>70 && det.walk.t90<150 && det.walk.stopMs>40 && det.walk.stopMs<120,'Deterministic walk ramp and stop');
+  assert(Math.abs(det.run.v-4.0)<.002 && det.run.t90>240 && det.run.t90<400 && det.run.leaveWalk>80 && det.run.leaveWalk<180,'Deterministic run ramp');
+  assert(Math.abs(det.v_S-1.4)<.002 && Math.abs(det.v_D-1.7)<.002 && Math.abs(det.v_shiftS-1.4)<.002 && Math.abs(det.v_shiftD-1.7)<.002,'First-person backpedal and strafe are slower than walking; Shift does not sprint backwards or sideways');
+  assert(Math.abs(det.v_WD-1.912)<.005 && Math.abs(det.v_SD-1.488)<.005,'First-person diagonal speeds');
   assert(det.reverseT90>0 && det.reverseT90<220 && det.dirT90>0 && det.dirT90<170,'Reversal and direction change are quick but eased');
   assert(det.bobWalk.y>.022 && det.bobWalk.y<.042 && det.bobWalk.x>.01 && det.bobWalk.x<.022,'Deterministic walk bob envelope');
   assert(det.bobRun.y>.045 && det.bobRun.y<.072 && det.bobRun.y>det.bobWalk.y*1.5 && det.bobOff.y===0,'Deterministic run bob and bob-off');
@@ -1083,7 +1092,7 @@ async function run(browser) {
   assert(det.landing.dipCm<-3.5 && det.landing.dipCm>-6.2 && det.landing.dipAt>500 && det.landing.dipAt<800 && det.landing.recoverMs<300,'Landing dips gently and recovers quickly');
   assert(det.landing.apexFeet>.38 && det.landing.apexFeet<.5 && det.landing.lagMin>=-.24 && det.landing.lagMax<=.2 && Math.abs(det.landing.endAbove-1.64)<.002,'Jump arc and bounded eye lag');
   const fx=det.effectsOff;
-  assert(fx.first.fov===70 && fx.first.fovMax===70 && Math.abs(fx.first.v-4.3)<.002,'Camera effects off: first-person sprint keeps the 70° lens and full run speed');
+  assert(fx.first.fov===70 && fx.first.fovMax===70 && Math.abs(fx.first.v-4.0)<.002,'Camera effects off: first-person sprint keeps the 70° lens and full run speed');
   assert(fx.thirdOn.fov>65.5 && fx.thirdOn.distance>4.25,'Camera effects on: third-person sprint widens the lens and pulls the camera back');
   assert(fx.thirdOff.fov===62 && fx.thirdOff.fovMax===62 && fx.thirdOff.distance===4 && fx.thirdOff.distanceMax===4 && Math.abs(fx.thirdOff.v-fx.thirdOn.v)<.002,
     'Camera effects off: third-person sprint keeps 62° and a 4.0 m camera distance');
@@ -1397,7 +1406,7 @@ async function run(browser) {
   await page.keyboard.press('BracketLeft'); await page.keyboard.press('BracketLeft'); const levelDown=(await drone()).level;
   await page.click('#drone-speed');
   const speedChip=await page.evaluate(()=>({level:Resort.drone.state().level,text:document.getElementById('drone-speed').textContent}));
-  assert(levelUp===2 && levelDown===0 && speedChip.level===1 && speedChip.text==='Normal',`Speed levels: ${JSON.stringify({levelUp,levelDown,speedChip})}`);
+  assert(levelUp===1 && levelDown===0 && speedChip.level===1 && speedChip.text==='Fast',`Speed levels: ${JSON.stringify({levelUp,levelDown,speedChip})}`);
   // Ctrl shortcuts are held back while flying; closing the tab asks first.
   const flightGuards=await page.evaluate(()=>{
     const key=new KeyboardEvent('keydown',{code:'KeyS',key:'s',ctrlKey:true,bubbles:true,cancelable:true}); window.dispatchEvent(key);
@@ -1444,30 +1453,30 @@ async function run(browser) {
     const D=Resort.drone, c=D.component, L=D.limits, H=1/120, scene=document.querySelector('a-scene');
     scene.pause();
     D.enter({takeoff:false});
-    const at=(x,y,z,yaw=0,pitch=0)=>{c.pos.set(x,y,z); c.vel.set(0,0,0); c.yaw=c.yawTarget=yaw; c.pitch=c.pitchTarget=pitch; c.takeoff=null; c.release(); c.level=1; c.hit=false;};
+    const at=(x,y,z,yaw=0,pitch=0)=>{c.pos.set(x,y,z); c.vel.set(0,0,0); c.yaw=c.yawTarget=yaw; c.pitch=c.pitchTarget=pitch; c.takeoff=null; c.release(); c.level=0; c.hit=false;};
     let deepest=0;
     const fly=(keys,ms)=>{ for(const k of keys) c.keys[k]=true; const out=[];
       for(let i=0;i<Math.round(ms/1000/H);i++){ D.step(H); deepest=Math.max(deepest,Resort.player.solidDepth(c.pos,L.RADIUS));
         out.push({x:c.pos.x,y:c.pos.y,z:c.pos.z,v:Math.hypot(c.vel.x,c.vel.z),hit:c.hit}); }
       for(const k of keys) c.keys[k]=false; return out; };
     const r={levels:[]};
-    for(let lv=0;lv<4;lv++){at(-5,20,40); c.level=lv; r.levels.push(fly(['KeyW'],3000).at(-1).v);}
+    for(let lv=0;lv<3;lv++){at(-5,20,40); c.level=lv; r.levels.push(fly(['KeyW'],3000).at(-1).v);}
     at(-5,20,40); r.boost=fly(['KeyW','ShiftLeft'],3000).at(-1).v;
-    at(-5,20,40); let s=fly(['KeyW'],3000); r.ramp=s.findIndex(a=>a.v>=5.4)*H;
+    at(-5,20,40); let s=fly(['KeyW'],3000); r.ramp=s.findIndex(a=>a.v>=7.2)*H;
     s=fly([],1500); r.stop=s.findIndex(a=>a.v<.06)*H;
     at(-5,20,40,0,-1.2); s=fly(['KeyW'],2000); r.level={dy:s.at(-1).y-20,dz:s.at(-1).z-40};
     at(-5,20,40); r.climb=fly(['Space'],2000).at(-1).y-20;
     at(-5,20,40); r.ctrl=fly(['ControlLeft'],2000).at(-1).y-20;
     at(-5,20,40); r.c=fly(['KeyC'],2000).at(-1).y-20;
-    at(-5,84,40); c.level=3; s=fly(['Space','ShiftLeft'],5000); r.ceiling=Math.max(...s.map(a=>a.y));
-    at(-5,8,40); c.level=3; s=fly(['ControlLeft','ShiftLeft'],5000); r.ground={min:Math.min(...s.map(a=>a.y)),floor:c.floor()};
-    at(100,30,0,-Math.PI/2); c.level=3; s=fly(['KeyW','ShiftLeft'],5000); r.edge=Math.max(...s.map(a=>a.x));
+    at(-5,84,40); c.level=2; s=fly(['Space','ShiftLeft'],5000); r.ceiling=Math.max(...s.map(a=>a.y));
+    at(-5,8,40); c.level=2; s=fly(['ControlLeft','ShiftLeft'],5000); r.ground={min:Math.min(...s.map(a=>a.y)),floor:c.floor()};
+    at(100,30,0,-Math.PI/2); c.level=2; s=fly(['KeyW','ShiftLeft'],5000); r.edge=Math.max(...s.map(a=>a.x));
     at(-5,20,40); c.look(0,-1e5,.0022); r.pitchUp=c.pitchTarget; c.look(0,1e5,.0022); r.pitchDown=c.pitchTarget;
     for(let i=0;i<30;i++) c.zoomBy(1); r.zoomMax=c.fovTarget; for(let i=0;i<30;i++) c.zoomBy(-1); r.zoomMin=c.fovTarget;
     c.fovTarget=60; c.yawTarget=.7; fly([],1000); r.roll=c.cameraEl.object3D.rotation.z;
     // Obstacles: reception colonnade and roof, a palm trunk, a boundary-tree canopy.
-    at(-5,3,26); c.level=3; s=fly(['KeyW','ShiftLeft'],3000); r.porch={end:s.at(-1).z,hit:s.some(a=>a.hit),last:s.at(-1).v};
-    at(-5,14,30); c.level=2; s=fly(['ControlLeft'],4000); r.roof={min:Math.min(...s.map(a=>a.y)),hit:s.some(a=>a.hit)};
+    at(-5,3,26); c.level=2; s=fly(['KeyW','ShiftLeft'],3000); r.porch={end:s.at(-1).z,hit:s.some(a=>a.hit),last:s.at(-1).v};
+    at(-5,14,30); c.level=1; s=fly(['ControlLeft'],4000); r.roof={min:Math.min(...s.map(a=>a.y)),hit:s.some(a=>a.hit)};
     at(-5.8,3,59); s=fly(['KeyW'],3000); r.trunk={gap:Math.min(...s.map(a=>Math.hypot(a.x+5.8,a.z-55))),hit:s.some(a=>a.hit)};
     at(60,5.4,-9,-Math.PI/2); s=fly(['KeyW'],3000); r.canopy={max:Math.max(...s.map(a=>a.x)),hit:s.some(a=>a.hit)};
     r.deepest=deepest;
@@ -1483,7 +1492,7 @@ async function run(browser) {
   });
   console.log('Drone flight:',JSON.stringify(flight,(k,v)=>typeof v==='number'?+v.toFixed(3):v));
   const close=(a,b,e)=>Math.abs(a-b)<e;
-  assert(flight.levels.every((v,i)=>close(v,[3,6,10,16][i],.02)) && close(flight.boost,13.2,.03),'Drone speed levels and Shift boost');
+  assert(flight.levels.length===3 && flight.levels.every((v,i)=>close(v,[8,20,40][i],.03)) && close(flight.boost,16,.03),'Drone speed levels and Shift boost');
   assert(flight.ramp>.5 && flight.ramp<1.4 && flight.stop>.6 && flight.stop<2,'Drone accelerates and brakes smoothly');
   assert(flight.level.dy===0 && flight.level.dz<-5,'Looking down still flies level');
   assert(flight.climb>6 && flight.ctrl<-6 && close(flight.ctrl,flight.c,1e-9) && close(flight.climb,-flight.ctrl,1e-6),'Space climbs, Ctrl and C descend');
@@ -1497,8 +1506,10 @@ async function run(browser) {
   assert(flight.fogHigh.far>baseFog.far*1.25 && flight.fogHigh.far<=340 && flight.fogHigh.near>baseFog.near &&
     flight.fogAfter.near===baseFog.near && flight.fogAfter.far===baseFog.far,'Fog opens up at altitude and is restored on landing');
   assert(close(flight.takeoff.half,1.5,.05) && close(flight.takeoff.end,3,1e-6),'Take-off eases up 3 m over one second');
-  // Facility buttons while flying: back to the guest, then the normal teleport.
+  // Facility buttons while flying (v4.9.5: behind the Places button): back to the
+  // guest, then the normal teleport.
   await page.keyboard.press('f'); await sleep(300);
+  await click('#places-toggle');
   await click('[data-place="pool"]');
   await page.waitForFunction(()=>!Resort.drone.active && document.querySelector('#info-title')?.textContent==='Pool & Poolside' &&
     !document.getElementById('info-panel').hidden,{timeout:4500});
@@ -1507,6 +1518,7 @@ async function run(browser) {
     poolDrone.fog.far===baseFog.far,`Facility travel from the drone lands the guest normally: ${JSON.stringify({atPool,poolView})}`);
   await click('#info-panel .dismiss');
   await page.keyboard.press('f'); await sleep(300);
+  await click('#places-toggle');
   await click('#arrival');
   await page.waitForFunction(()=>!Resort.drone.active,{timeout:4500});
   assert((await drone()).guestCam,'Arrival button from the drone returns to the guest');
@@ -1533,6 +1545,318 @@ async function run(browser) {
   await frame();
   assert(!(await guestPose()).first && (await drone()).guestCam,'Back in third person after the drone tests');
   console.log('Drone view: enter/exit, guest preservation, flight, limits, obstacles, fog, navigation and reduced motion OK');
+  // ---- Stage 2C: indoor furniture is drawn only near its building; trim casts no shadow ----
+  const interiors=await page.evaluate(async()=>{
+    const R=Resort, shown=()=>R.interiors.state().shown.join(','), scene=document.querySelector('a-scene');
+    const comp=document.querySelector('#architecture').components['interior-visibility'];
+    const range=name=>{const m=comp.meshes.find(o=>o.name===name);return [m.visible,m.geometry.drawRange.start,m.geometry.drawRange.count,...m.userData.interior.sizes]};
+    const programs=scene.renderer.info.programs.length, colliders=R.navigation.getColliders().static.length;
+    const out={arrival:shown()};
+    R.navigation.applyView(R.getFacility('villas').view,true);
+    out.villas=shown(); out.villasFabric=range('furniture:villas:famFabric');
+    R.navigation.applyView(R.getFacility('villas').entrances.lagoon,true); out.lagoonEntrance=shown();
+    R.drone.enter({takeoff:false}); out.droneEnter=shown();
+    R.drone.component.pos.set(0,62,78); R.drone.component.apply();
+    await new Promise(r=>setTimeout(r,600));
+    out.aerial=shown(); out.aerialTimber=range('furniture:villas:famTimber'); out.aerialDining=range('furniture:dining:famTimber');
+    R.drone.exit({instant:true}); out.droneExit=shown();
+    R.navigation.teleportToStart(); out.start=shown();
+    await new Promise(r=>setTimeout(r,300));
+    const root=document.querySelector('#architecture').getObject3D('scenery');
+    out.trimCasting=root.children.filter(o=>o.castShadow&&!/^furniture:/.test(o.name)&&/^ah_(gold|lamp|lantern|lampCool|rail|screen|towel|towelTeal|rug|rugTeal|fabricTeal|gymLane|studioFloor|gymFloor|carpet|marble|poolFloor|paving|asphalt)$/.test(o.material.name)).length;
+    out.rocks=['bankRock','bankStone'].map(n=>root.children.find(o=>o.name===n)).map(o=>o&&[o.castShadow,o.count]);
+    out.programs=[programs,scene.renderer.info.programs.length]; out.colliders=[colliders,R.navigation.getColliders().static.length];
+    return out;
+  });
+  console.log('Interiors:',interiors);
+  const [tv,ts,tc,ta,to]=interiors.aerialTimber, [fv,fs,fc,fa,fo,fb]=interiors.villasFabric;
+  assert(interiors.arrival==='reception,dining' && interiors.start==='reception,dining','Only the reception and restaurant interiors are drawn at the arrival plaza');
+  assert(/gardenVilla,lagoonVilla/.test(interiors.villas) && fv && fs===0 && fc===fa+fo+fb && /lagoonVilla/.test(interiors.lagoonEntrance),
+    'Both villa interiors are drawn in one range from the villas view');
+  assert(interiors.droneEnter===interiors.lagoonEntrance && interiors.aerial==='reception' && interiors.droneExit===interiors.lagoonEntrance,
+    'Drone entry and exit update at once; only the reception interior is drawn from the aerial view');
+  assert(tv && ts===ta && tc===to && to>0 && !interiors.aerialDining[0],'Verandas and the balcony stay drawn when the villa interiors are hidden');
+  assert(interiors.rocks[0]&&interiors.rocks[0][0]&&interiors.rocks[1]&&!interiors.rocks[1][0]&&interiors.rocks[0][1]+interiors.rocks[1][1]===112,
+    'Lagoon boulders cast shadows; the 112 bank stones in total are kept, the small ones casting none');
+  assert(interiors.trimCasting===0 && interiors.programs[0]===interiors.programs[1] && interiors.colliders[0]===interiors.colliders[1],
+    'Trim casts no shadow; no new shader programs or collider changes');
+  console.log('Interior visibility and shadow trim OK');
+  // ---- v4.9.5: walking paces, drone HUD, night lighting, activities, villa rooms ----
+  const programs495=await page.evaluate(()=>document.querySelector('a-scene').renderer.info.programs.length);
+  // Paces: [ ] and the chip cycle Normal / Fast / Fastest; Shift doubles each, in both views.
+  await page.evaluate(()=>Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0})); await frame();
+  await page.keyboard.press('BracketRight');
+  const paceUp=await page.evaluate(()=>[document.querySelector('#camera-rig').components['resort-walk'].pace,document.querySelector('#pace span').textContent]);
+  await click('#pace');
+  const paceChip=await page.evaluate(()=>[document.querySelector('#camera-rig').components['resort-walk'].pace,document.querySelector('#pace span').textContent,document.getElementById('pace').getAttribute('aria-label')]);
+  await click('#pace');
+  await page.keyboard.press('BracketLeft');
+  const paceFloor=await page.evaluate(()=>document.querySelector('#camera-rig').components['resort-walk'].pace);
+  assert(paceUp[0]===1 && paceUp[1]==='Fast' && paceChip[0]===2 && paceChip[1]==='Fastest' && /Fastest, 3 of 3/.test(paceChip[2]) && paceFloor===0,
+    `Walking pace levels: ${JSON.stringify({paceUp,paceChip,paceFloor})}`);
+  const paces=await page.evaluate(H=>{
+    const scene=document.querySelector('a-scene'), w=document.querySelector('#camera-rig').components['resort-walk'], cam=w.camera;
+    scene.pause();
+    const out={};
+    for(const first of [true,false]) for(const lv of [0,1,2]) for(const shift of [false,true]) {
+      Resort.navigation.applyView({x:45,z:50,yaw:0,pitch:0},true); cam.setFirst(first,true); w.setPace(lv);
+      w.keys={KeyW:true,ShiftLeft:shift};
+      for(let i=0;i<144;i++) w.stepPhysics(H);
+      out[`${first?'first':'third'}-${lv}${shift?'-shift':''}`]=+Math.hypot(w.vx,w.vz).toFixed(3);
+      w.keys={};
+    }
+    w.setPace(0); cam.setFirst(false,true); Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0},true);
+    scene.play();
+    return out;
+  },1/120);
+  console.log('Walking paces (m/s):',paces);
+  for(const view of ['first','third']) [2,4,7].forEach((v,lv)=>{
+    assert(Math.abs(paces[`${view}-${lv}`]-v)<.01 && Math.abs(paces[`${view}-${lv}-shift`]-2*v)<.01,`${view}-person pace ${lv}: ${v} m/s, Shift ${2*v} m/s`);
+  });
+  // Drone HUD: a compact chip at the top, keys that fade and return (H or ?), Places folded.
+  await page.keyboard.press('f');
+  await page.waitForFunction(()=>Resort.drone.active && !Resort.drone.state().takeoff,{timeout:4000});
+  const hud=async()=>page.evaluate(()=>{
+    const box=s=>{const b=document.querySelector(s).getBoundingClientRect(); return {l:b.left,t:b.top,r:b.right,b:b.bottom};};
+    const vis=s=>{const e=document.querySelector(s); const c=getComputedStyle(e); return c.display!=='none' && c.visibility!=='hidden' && e.getBoundingClientRect().width>0;};
+    const top=[...document.querySelectorAll('.hud-top button')].filter(e=>e.getBoundingClientRect().width>0).map(e=>{const b=e.getBoundingClientRect(); return {l:b.left,t:b.top,r:b.right,b:b.bottom};});
+    const s=box('.drone-status'), hit=(a,b)=>a.l<b.r && b.l<a.r && a.t<b.b && b.t<a.b;
+    return {status:s, keys:vis('.drone-keys') && !document.querySelector('.drone-keys').classList.contains('faded'), places:vis('#places'), toggle:vis('#places-toggle'), pace:vis('#pace'), clash:top.some(b=>hit(b,s)),
+      help:document.getElementById('drone-help').getAttribute('aria-expanded'), speed:document.getElementById('drone-speed').textContent};
+  });
+  const hudIn=await hud();
+  await page.evaluate(()=>{const c=Resort.drone.component; c.keysUntil=performance.now()-1; c.updateHud(performance.now());}); await sleep(100);
+  const hudFaded=await hud();
+  await page.keyboard.press('h'); await sleep(100); const hudH=await hud();
+  await click('#drone-help'); await sleep(100); const hudQ=await hud();
+  await click('#places-toggle'); const hudPlaces=await hud();
+  await click('#places-toggle');
+  console.log('Drone HUD:',JSON.stringify({hudIn,hudFaded:hudFaded.keys,hudH:hudH.keys,hudQ:hudQ.keys,places:hudPlaces.places}));
+  assert(hudIn.status.b<90 && !hudIn.clash && hudIn.keys && hudIn.help==='true' && !hudIn.places && hudIn.toggle && !hudIn.pace,
+    'Drone status sits at the top centre; the places bar folds into one Places button');
+  assert(!hudFaded.keys && hudFaded.help==='false' && hudH.keys && !hudQ.keys && hudPlaces.places,'The flight keys fade, and H or ? brings them back; Places opens the bar');
+  await page.keyboard.press('f'); await page.waitForFunction(()=>!Resort.drone.active,{timeout:4000}); await sleep(250);
+  const hudOut=await page.evaluate(()=>({places:getComputedStyle(document.getElementById('places')).display!=='none',toggle:getComputedStyle(document.getElementById('places-toggle')).display!=='none'}));
+  assert(hudOut.places && !hudOut.toggle,'The places bar returns after landing');
+  // Night: brighter moon, sky fill and lamp pools; more garden lamps; still 15 point lights.
+  const night=await page.evaluate(()=>{
+    const R=Resort, cyc=R.animations.getCycle(), scene=document.querySelector('a-scene');
+    const L=id=>document.getElementById(id).components.light.light;
+    cyc.setTime(23,{auto:false});
+    const pool=R.materials.getLive('lightPool'), points=[];
+    scene.object3D.traverse(o=>{if(o.isPointLight) points.push(o);});
+    const lit=[...scene.querySelectorAll('[data-night-light]')].map(el=>[el.components.light.light.intensity,+el.dataset.baseIntensity,el.components.light.light.distance]);
+    const out={moon:L('sun').intensity,hemi:L('hemi').intensity,ambient:L('ambient').intensity,pool:pool.opacity,points:points.length,
+      lit:lit.every(([i,b,d])=>Math.abs(i-b*1.4)<1e-6 && d===24)};
+    cyc.setTime(13,{auto:false});
+    out.day={sun:+L('sun').intensity.toFixed(3),hemi:+L('hemi').intensity.toFixed(3),ambient:+L('ambient').intensity.toFixed(3)};
+    return out;
+  });
+  console.log('Night lighting:',night);
+  assert(night.moon>=.5 && night.hemi>=1.4 && night.ambient>=.28 && night.pool>=.79 && night.lit && night.points===15,'Night lighting is brighter without new light sources');
+  assert(Math.abs(night.day.sun-2.23)<.02 && Math.abs(night.day.hemi-1.7)<.02 && Math.abs(night.day.ambient-.2)<.01,'Daylight levels are unchanged');
+  // Activities: every seat, bed, lounger and gym station type has anchors and a pose.
+  const acts=await page.evaluate(async()=>{
+    const A=Resort.activities, w=document.querySelector('#camera-rig').components['resort-walk'];
+    const wait=f=>new Promise((res,rej)=>{const t0=performance.now();(function p(){if(f()) res(); else if(performance.now()-t0>5000) rej(new Error('timeout')); else setTimeout(p,30);})();});
+    const counts={}; A.anchors.forEach(a=>{counts[a.name]=(counts[a.name]||0)+1;});
+    const poses={};
+    const bones={}; document.querySelector('#guest').getObject3D('mesh').traverse(o=>{if(o.isBone) bones[o.name]=o;});
+    const rest=Object.fromEntries(Object.entries(bones).map(([k,b])=>[k,b.quaternion.clone()]));
+    for(const name of Object.keys(counts)) {
+      const a=A.anchors.find(x=>x.name===name);
+      if(a.kind==='toggle' || a.zone) continue;   // v4.9.6: switches and the pool are tested below
+      Resort.navigation.applyView({x:a.x-Math.sin(a.yaw),z:a.z-Math.cos(a.yaw),yaw:a.yaw+Math.PI,pitch:0},true);
+      const p0=w.el.object3D.position.clone();
+      A.start(a,w);
+      await wait(()=>A.state().ready);
+      await new Promise(r=>setTimeout(r,250));
+      A.tick(.3);
+      const s=A.state(), head=document.querySelector('#guest').getObject3D('mesh').getObjectByName('Head').getWorldPosition(new AFRAME.THREE.Vector3());
+      poses[name]={kind:s.kind,head:+(head.y-a.seat).toFixed(2),third:!w.camera.first,visible:document.querySelector('#guest').object3D.visible};
+      A.stop({instant:true});
+      poses[name].back=w.el.object3D.position.equals(p0);
+      await new Promise(r=>setTimeout(r,60));
+      poses[name].restored=Object.entries(bones).every(([k,b])=>k!=='Pelvis'||b.quaternion.angleTo(rest[k])<1e-6);
+    }
+    return {counts,poses};
+  });
+  console.log('Activities:',JSON.stringify(acts));
+  for(const n of ['bench','parkBench','sofa','armchair','outdoorChair','diningChair','confChair','lounger','daybed','bed','treadmill','spinBike','benchPress'])
+    assert(acts.counts[n]>0 && acts.poses[n] && acts.poses[n].third && acts.poses[n].restored && acts.poses[n].back,`Activity anchors and pose: ${n}`);
+  const headOK=(n,lo,hi)=>assert(acts.poses[n].head>lo && acts.poses[n].head<hi,`${n} head height ${acts.poses[n].head} m above the seat`);
+  headOK('parkBench',.5,.85); headOK('diningChair',.5,.85); headOK('sofa',.45,.85); headOK('bed',-.05,.4); headOK('lounger',.25,.75);
+  headOK('benchPress',-.05,.35); headOK('spinBike',.3,.8); headOK('treadmill',1.2,1.6);
+  // E sits, the prompt says Get up, W stands back exactly where the guest was.
+  const bench=await page.evaluate(()=>{
+    const a=Resort.activities.anchors.find(x=>x.name==='parkBench');
+    const v={x:a.x-Math.sin(a.yaw)*1.1,z:a.z-Math.cos(a.yaw)*1.1,yaw:a.yaw+Math.PI,pitch:0};
+    Resort.navigation.applyView(v,true); return v;
+  });
+  await sleep(300);
+  const offer=await page.$eval('#interact span',e=>e.textContent), benchFrom=await view();
+  await page.keyboard.press('e');
+  await page.waitForFunction(()=>Resort.activities.state().ready && document.querySelector('#interact span').textContent==='Get up',{timeout:5000});
+  const seated=await page.evaluate(()=>({s:Resort.activities.state(),p:document.querySelector('#camera-rig').object3D.position.toArray()}));
+  await page.keyboard.down('w'); await page.waitForFunction(()=>!Resort.activities.active,{timeout:4000});
+  const stood=await view(); await sleep(400); await page.keyboard.up('w');
+  const walked=await view();
+  assert(offer==='Sit on the bench' && Math.hypot(seated.p[0]-seated.s.seat.x,seated.p[2]-seated.s.seat.z)<1e-6 &&
+    Math.hypot(stood.x-benchFrom.x,stood.z-benchFrom.z)<.5 && Math.hypot(walked.x-stood.x,walked.z-stood.z)>.2,
+    `E sits on a bench and W gets up where the guest stood: ${JSON.stringify({offer,seated,bench,benchFrom,stood,walked})}`);
+  // From first person: lying on a bed switches to third person; Space gets up and returns.
+  await page.evaluate(()=>{
+    const a=Resort.activities.anchors.find(x=>x.name==='bed'), w=document.querySelector('#camera-rig').components['resort-walk'];
+    Resort.navigation.applyView({x:a.x-Math.cos(a.yaw)*1.25,z:a.z+Math.sin(a.yaw)*1.25,yaw:a.yaw-Math.PI/2,pitch:0},true);
+    w.camera.setFirst(true,true);
+  });
+  await sleep(300);
+  const bedOffer=await page.$eval('#interact span',e=>e.textContent);
+  await page.keyboard.press('e');
+  await page.waitForFunction(()=>Resort.activities.state().ready,{timeout:5000}); await sleep(200);
+  const lying=await guestPose();
+  await page.keyboard.press('Space'); await page.waitForFunction(()=>!Resort.activities.active,{timeout:4000}); await sleep(100);
+  const upFirst=await guestPose();
+  // A teleport while seated ends the activity at the new view.
+  await page.evaluate(()=>{const a=Resort.activities.anchors.find(x=>x.name==='sofa'); Resort.activities.start(a,document.querySelector('#camera-rig').components['resort-walk']);});
+  await page.waitForFunction(()=>Resort.activities.state().ready,{timeout:4000}); await sleep(100);
+  await page.evaluate(()=>Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0}));
+  const afterTeleport=await page.evaluate(()=>({active:Resort.activities.active,pos:document.querySelector('#camera-rig').object3D.position.toArray()}));
+  assert(bedOffer==='Lie on the bed' && !lying.first && upFirst.first && !afterTeleport.active && afterTeleport.pos[0]===-5 && afterTeleport.pos[2]===48,
+    `Bed from first person, Space gets up, a teleport ends an activity: ${JSON.stringify({bedOffer,lying:lying.first,upFirst:upFirst.first,afterTeleport})}`);
+  await page.evaluate(()=>document.querySelector('#camera-rig').components['resort-walk'].camera.setFirst(false,true));
+  // Stage 3 rooms: 1.2 m routes into both bathrooms, and a usable chase camera inside.
+  const rooms=await page.evaluate(()=>{
+    const N=Resort.navigation, w=document.querySelector('#camera-rig').components['resort-walk'], cam=w.camera;
+    const route=(pts,r,y)=>pts.filter(([x,z])=>N.collides(x,z,r,y)).map(p=>p.join(','));
+    const out={
+      garden:route([[-29.5,-61.5],[-29.5,-64],[-29.5,-66.5],[-29.5,-67.31],[-29.5,-68.16],[-28.0,-68.16],[-27.0,-68.1],[-24.5,-69.4]],.6,.31),
+      gardenDoor:route([[-26.0,-67.96]],.58,.31),
+      lagoon:route([[-4.5,-69.36],[-5.6,-69.36],[-7.6,-69.6]],.6,.31),
+      lagoonDoor:route([[-6.4,-69.36]],.58,.31),
+      gardenLiving:route([[-31.5,-65.5],[-33.8,-66.4],[-26.0,-62.4]],.6,.31),
+    };
+    const lensIn=(x,z,b)=>{
+      const res=[];
+      for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2]) {
+        N.applyView({x,z,yaw,pitch:0},true); cam.setFirst(false,true); cam.update(0,true);
+        const l=cam.cameraEl.object3D.getWorldPosition(new AFRAME.THREE.Vector3());
+        // solid: the lens is inside real geometry (walking colliders are full-height
+        // columns, so a lens above the bath would count as inside one).
+        res.push({inside:l.x>b[0]&&l.x<b[1]&&l.z>b[2]&&l.z<b[3], solid:Resort.player.solidDepth(l,.03)>0, shown:cam.guest.object3D.visible});
+      }
+      return res;
+    };
+    out.gardenCam=lensIn(-24.5,-69.4,[-25.95,-22.6,-71.85,-67.3]);
+    out.lagoonCam=lensIn(-7.7,-69.7,[-9.43,-6.4,-71.75,-68.7]);
+    N.applyView({x:-5,z:48,yaw:0,pitch:0},true);
+    return out;
+  });
+  console.log('Stage 3 rooms:',JSON.stringify(rooms));
+  assert(!rooms.garden.length && !rooms.gardenDoor.length && !rooms.lagoon.length && !rooms.lagoonDoor.length && !rooms.gardenLiving.length,
+    `1.2 m routes through both villas and into the bathrooms: ${JSON.stringify(rooms)}`);
+  for(const k of ['gardenCam','lagoonCam']) assert(rooms[k].every(c=>!c.solid) && rooms[k].filter(c=>c.inside).length>=3 && rooms[k].filter(c=>c.shown).length>=3,
+    `The chase camera stays inside the ${k==='gardenCam'?'Garden':'Lagoon'} Villa bathroom and keeps the guest in view`);
+  // ---- v4.9.6: air conditioning, and third-person use of the fitness centre, pool and villas ----
+  const use496=await page.evaluate(async()=>{
+    const A=Resort.activities, w=document.querySelector('#camera-rig').components['resort-walk'];
+    const wait=f=>new Promise((res,rej)=>{const t0=performance.now();(function p(){if(f()) res(); else if(performance.now()-t0>8000) rej(new Error('timeout')); else setTimeout(p,30);})();});
+    const counts={}; A.anchors.forEach(a=>{counts[a.name]=(counts[a.name]||0)+1;});
+    const bones={}; document.querySelector('#guest').getObject3D('mesh').traverse(o=>{if(o.isBone) bones[o.name]=o;});
+    const rest=Object.fromEntries(Object.entries(bones).map(([k,b])=>[k,b.quaternion.clone()]));
+    const head=()=>bones.Head.getWorldPosition(new AFRAME.THREE.Vector3());
+    const inHand=()=>[...bones.LeftForearm.children,...bones.RightForearm.children].some(c=>c.visible);
+    const poses={};
+    for(const name of ['dumbbellRack','yogaMat','water','barStool','spa','bathtub','rainShower','vanity','teaCabinet','kitchenRun']) {
+      const a=A.anchors.find(x=>x.name===name);
+      Resort.navigation.applyView({x:a.x-Math.sin(a.yaw)*0.9,z:a.z-Math.cos(a.yaw)*0.9,yaw:a.yaw+Math.PI,pitch:0},true);
+      A.start(a,w);
+      await wait(()=>A.state().ready);
+      for(let i=0;i<4;i++) A.tick(.3);
+      const s=A.state();
+      poses[name]={kind:s.kind,head:+(head().y-a.y).toFixed(2),effect:s.effect,held:s.held.join(','),third:!w.camera.first,shown:document.querySelector('#guest').object3D.visible};
+      A.stop({instant:true});
+      await new Promise(r=>setTimeout(r,60));
+      poses[name].cleared=!A.active && !(a.fx&&a.fx.visible) && !inHand() &&
+        Object.entries(bones).every(([k,b])=>k!=='Pelvis'||b.quaternion.angleTo(rest[k])<1e-6);
+    }
+    // Swimming: in from the west deck, east at Normal then Shift, then still (standing).
+    Resort.navigation.applyView({x:14.2,z:5,yaw:-Math.PI/2,pitch:0},true);
+    const pool=A.anchors.find(x=>x.name==='pool'), offer=A.nearest(w.el.object3D.position,w.camera.yaw)?.anchor.name;
+    A.start(pool,w); await wait(()=>A.state().ready);
+    const x0=A.state().swim.x;
+    A.steer(1,0,false); for(let i=0;i<60;i++) A.tick(.05);
+    const swum=A.state().swim, y=w.el.object3D.position.y;
+    A.steer(1,0,true); for(let i=0;i<40;i++) A.tick(.05);
+    const fast=A.state().swim.x-swum.x;
+    A.steer(0,0,false); for(let i=0;i<80;i++) A.tick(.05);
+    const still=A.state().swim.w, standY=w.el.object3D.position.y;
+    A.stop({instant:true});
+    const o=w.el.object3D.position;
+    const swim={offer,x0:+x0.toFixed(2),x1:+swum.x.toFixed(2),w:swum.w,y:+y.toFixed(3),fast:+fast.toFixed(2),still,standY:+standY.toFixed(2),
+      out:[+o.x.toFixed(2),+o.z.toFixed(2)],outside:!(o.x>15.07&&o.x<36.93&&o.z>-0.45&&o.z<10.45),clear:!Resort.navigation.collides(o.x,o.z)};
+    // Switches.
+    const acs=A.anchors.filter(a=>a.toggle==='airCon'), ac=acs[0];
+    const l0=A.labelOf(ac); A.use(ac); const on={on:ac.on,shown:!!ac.fx?.visible,label:A.labelOf(ac)}; A.use(ac); const off={on:ac.on,shown:!!ac.fx?.visible};
+    const fan=A.anchors.find(a=>a.toggle==='fan'), fanEl=document.getElementById('garden-villa-fan');
+    A.use(fan); const fanOff=fanEl.getAttribute('rotating-object').enabled; A.use(fan); const fanOn=fanEl.getAttribute('rotating-object').enabled;
+    const t=A.anchors.find(a=>a.toggle==='towel'); A.use(t); const towelOn=A.state().towel; A.use(t); const towelOff=A.state().towel;
+    const rooms={};
+    for(const a of acs) {
+      const id=Object.entries(Resort.builders.INTERIORS).find(([,v])=>a.kit.x>=v.walls[0]&&a.kit.x<=v.walls[1]&&a.kit.z>=v.walls[2]&&a.kit.z<=v.walls[3])?.[0];
+      rooms[id]=(rooms[id]||0)+1;
+    }
+    Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0},true);
+    return {counts,poses,swim,ac:{l0,on,off},fan:[fanOff,fanOn],towel:[towelOn,towelOff],rooms};
+  });
+  console.log('Air conditioning, fitness, pool and villa use:',JSON.stringify(use496));
+  const want496={airCon:12,towelBasket:2,barStool:11,pool:1,spa:6,rainShower:2,bathtub:1,vanity:2,teaCabinet:1,fan:1,kitchenRun:1,water:1,dumbbellRack:2,yogaMat:2};
+  for(const [n,c] of Object.entries(want496)) assert.equal(use496.counts[n],c,`${n}: ${c} anchors`);
+  for(const [n,p] of Object.entries(use496.poses)) assert(p.third && p.shown && p.cleared,`${n}: third person, guest shown, everything put away afterwards`);
+  const range496={dumbbellRack:[1.4,1.6],water:[1.4,1.6],rainShower:[1.4,1.6],vanity:[1.3,1.6],teaCabinet:[1.4,1.6],kitchenRun:[1.4,1.6],
+    yogaMat:[.45,.9],barStool:[1.3,1.65],spa:[.95,1.25],bathtub:[.55,.9]};
+  for(const [n,[lo,hi]] of Object.entries(range496)) assert(use496.poses[n].head>lo && use496.poses[n].head<hi,`${n} head ${use496.poses[n].head} m above the floor`);
+  assert(use496.poses.dumbbellRack.held==='dumbbells' && use496.poses.teaCabinet.held==='cup' && use496.poses.water.held==='glass','Dumbbells, a cup and a glass are held');
+  assert(['bathtub','rainShower','vanity','barStool'].every(n=>use496.poses[n].effect),'The bath fills, the shower and tap run, a drink is served');
+  const S=use496.swim;
+  assert(S.offer==='pool' && S.x1-S.x0>2.5 && S.w>.9 && Math.abs(S.y-.055)<.08 && S.fast>3 && S.still<.2 && S.standY<0 && S.outside && S.clear,
+    `Swimming: offered from the deck, swims with the keys, faster with Shift, stands when still, climbs out onto clear deck: ${JSON.stringify(S)}`);
+  assert(use496.ac.l0==='Turn on the air conditioning' && use496.ac.on.on && use496.ac.on.shown && use496.ac.on.label==='Turn off the air conditioning' &&
+    !use496.ac.off.on && !use496.ac.off.shown,'Air conditioners switch on and off');
+  assert(use496.fan[0]===false && use496.fan[1]===true && use496.towel[0]===true && use496.towel[1]===false,'The fan and a towel switch');
+  assert(Object.keys(use496.rooms).length===6 && !use496.rooms.undefined && Object.values(use496.rooms).every(n=>n===2),
+    `Two air conditioners inside each building: ${JSON.stringify(use496.rooms)}`);
+  // E at an air conditioner (with its floating E tag), and a click on a bench in third person.
+  const acAt=await page.evaluate(()=>{
+    const a=Resort.activities.anchors.filter(x=>x.toggle==='airCon').find(x=>x.kit.z<-41);
+    Resort.navigation.applyView({x:a.x,z:a.z+0.4,yaw:Math.atan2(-(a.kit.x-a.x),-(a.kit.z-a.z-0.4)),pitch:0},true);
+    return Resort.activities.anchors.indexOf(a);
+  });
+  await sleep(400);
+  const acOffer=await page.evaluate(()=>({label:document.querySelector('#interact span').textContent,hint:!document.getElementById('act-hint').hidden,
+    tag:document.querySelector('#act-hint span').textContent}));
+  await page.keyboard.press('e'); await sleep(200);
+  const acPressed=await page.evaluate(i=>({on:Resort.activities.anchors[i].on,toast:document.getElementById('tour-toast').textContent}),acAt);
+  await page.keyboard.press('e'); await sleep(200);
+  const acAgain=await page.evaluate(i=>Resort.activities.anchors[i].on,acAt);
+  assert(acOffer.label==='Turn on the air conditioning' && acOffer.hint && acOffer.tag===acOffer.label && acPressed.on && /22 °C/.test(acPressed.toast) && !acAgain,
+    `E switches an air conditioner, with the E tag over it: ${JSON.stringify({acOffer,acPressed,acAgain})}`);
+  const benchAt=await page.evaluate(()=>{
+    const a=Resort.activities.anchors.find(x=>x.name==='parkBench'), w=document.querySelector('#camera-rig').components['resort-walk'];
+    w.camera.setFirst(false,true);
+    Resort.navigation.applyView({x:a.x-Math.sin(a.yaw)*1.2,z:a.z-Math.cos(a.yaw)*1.2,yaw:a.yaw+Math.PI,pitch:0},true);
+    w.camera.update(0,true);
+    const cam=w.camera.cameraEl.getObject3D('camera'); cam.updateMatrixWorld();
+    const p=new AFRAME.THREE.Vector3(a.x,a.seat+0.15,a.z).project(cam), r=document.querySelector('a-scene').canvas.getBoundingClientRect();
+    return {x:r.left+(p.x+1)/2*r.width,y:r.top+(1-p.y)/2*r.height};
+  });
+  await page.mouse.click(benchAt.x,benchAt.y);
+  await page.waitForFunction(()=>Resort.activities.state().ready && Resort.activities.state().name==='parkBench',{timeout:5000});
+  await page.evaluate(()=>Resort.activities.stop({instant:true}));
+  console.log('Air conditioning, fitness, pool and villa use OK');
+  const programsAfter=await page.evaluate(()=>document.querySelector('a-scene').renderer.info.programs.length);
+  assert(programsAfter===programs495,`No new shader programs (${programs495} -> ${programsAfter})`);
+  console.log('Paces, drone HUD, night lighting, activities and villa rooms OK');
   await page.evaluate(()=>{
     Resort.navigation.tour.dwell=1900;
     window.visited=[];

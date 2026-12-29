@@ -18,11 +18,12 @@
   const T=A.THREE, clamp=T.MathUtils.clamp, smooth=T.MathUtils.smoothstep;
 
   // Tuning. Speeds in m/s, distances in metres, rates per second.
-  const SPEEDS=[3,6,10,16];            // adjustable levels: [ and ], or the speed chip
-  const LEVELS=['Slow','Normal','Fast','Very fast'];
-  const START_LEVEL=1;
-  const BOOST=2.2;                     // Shift, or the joystick pushed to its edge
-  const CLIMB=.7;                      // vertical speed as a share of the horizontal speed
+  const SPEEDS=[8,20,40];              // adjustable levels: [ and ], or the speed chip
+  const LEVELS=['Normal','Fast','Fastest'];
+  const START_LEVEL=0;
+  const BOOST=2;                       // Shift, or the joystick pushed to its edge
+  const CLIMB=.7;                      // vertical speed as a share of the horizontal speed...
+  const CLIMB_MAX=16;                  // ...up to this many m/s (the resort is 90 m tall)
   const ACCEL=2.6, BRAKE=3.6;          // exponential velocity response
   const MIN_AGL=1.2, MAX_ALT=90;       // above the floor below / absolute ceiling (lawn = 0)
   const BOUNDS={minX:-105,maxX:115,minZ:-122,maxZ:102};  // landscape extent plus 20 m
@@ -40,6 +41,7 @@
   const FOG={near:150,far:330,edge:350};   // the 700 m ground plane ends 350 m out
   const PHYS={step:1/120,maxSteps:12};
   const HUD_RATE=100;                  // ms between altitude readouts
+  const KEYS_FOR=6000;                 // ms the flight key list stays up
   // Flight keys. Ctrl descends as requested; C is an alternative because Ctrl+W
   // (descend while flying forward) closes the tab in Chrome and cannot be blocked.
   const FLIGHT=new Set(['KeyW','KeyA','KeyS','KeyD','ArrowUp','ArrowDown','ArrowLeft','ArrowRight',
@@ -69,7 +71,9 @@
       this.hit=false;           // the last step was stopped by a structure (QA)
       this.hudAt=-Infinity;
       const $=id=>document.getElementById(id);
+      this.keysUntil=0;          // the flight key list fades at this time (ms)
       this.hud={button:$('drone'),panel:$('drone-hud'),alt:$('drone-alt'),speed:$('drone-speed'),
+        keys:$('drone-keys'),help:$('drone-help'),places:$('places'),placesToggle:$('places-toggle'),
         frame:$('drone-frame'),lift:$('drone-lift'),up:$('drone-up'),down:$('drone-down'),
         pad:$('touch-pad'),perspective:$('perspective'),tooltip:$('cursor-tooltip')};
 
@@ -86,6 +90,11 @@
         if(e.code==='BracketLeft' || e.code==='BracketRight') {
           e.preventDefault();
           if(!e.repeat) this.setLevel(this.level+(e.code==='BracketRight'?1:-1));
+          return;
+        }
+        if(e.code==='KeyH' && !e.ctrlKey) {
+          e.preventDefault();
+          if(!e.repeat) this.showKeys(this.hud.keys?.classList.contains('faded'));
           return;
         }
         if(!FLIGHT.has(e.code)) return;
@@ -112,6 +121,9 @@
       const h=this.hud;
       if(h.button) h.button.onclick=()=>{this.toggle(); document.getElementById('scene-mount')?.focus({preventScroll:true});};
       if(h.speed) h.speed.onclick=()=>this.setLevel((this.level+1)%SPEEDS.length);
+      if(h.help) h.help.onclick=()=>this.showKeys(h.keys?.classList.contains('faded'));
+      // While flying, the places bar folds into one Places button.
+      if(h.placesToggle) h.placesToggle.onclick=()=>this.showPlaces(!h.places?.classList.contains('open'));
       // Touch altitude rocker: press and hold. Each button tracks its own pointer.
       const hold=(button,value)=>{
         if(!button) return;
@@ -141,7 +153,7 @@
         step:dt=>{self.step(dt||PHYS.step); self.apply();},
         state:()=>self.state(),
         component:self,
-        limits:{SPEEDS,BOOST,CLIMB,MIN_AGL,MAX_ALT,BOUNDS,PITCH,ZOOM,RADIUS,TAKEOFF,FOG},
+        limits:{SPEEDS,BOOST,CLIMB,CLIMB_MAX,MIN_AGL,MAX_ALT,BOUNDS,PITCH,ZOOM,RADIUS,TAKEOFF,FOG},
       };
     },
 
@@ -273,7 +285,7 @@
       const boost=k.ShiftLeft || k.ShiftRight || Math.hypot(s.x,s.y)>.88;
       const speed=SPEEDS[this.level]*(boost?BOOST:1);
       const sin=Math.sin(this.yaw), cos=Math.cos(this.yaw);
-      let tx=(cos*side-sin*fwd)*speed, tz=(-sin*side-cos*fwd)*speed, ty=up*speed*CLIMB;
+      let tx=(cos*side-sin*fwd)*speed, tz=(-sin*side-cos*fwd)*speed, ty=up*Math.min(speed*CLIMB,CLIMB_MAX);
       // Soft cushions: the target fades before each limit (never fully, so the
       // limit itself is still reached), then the hard clamp below holds it.
       const floor=this.floor(), keep=CUSHION.floor;
@@ -440,11 +452,28 @@
       if(h.lift) h.lift.hidden=!on;
       if(h.perspective) h.perspective.disabled=on;
       if(h.pad) h.pad.setAttribute('aria-label',on?'Drag to fly, push to the edge to fly faster':'Drag to walk, push to the edge to run');
+      this.showPlaces(false);
+      this.showKeys(on);
       document.dispatchEvent(new CustomEvent('resort-drone',{detail:{active:on}}));
       if(on) {this.hudAt=-Infinity; this.updateHud(performance.now());}
     },
 
+    // The flight key list: shown on entry, with H or the ? button; fades after KEYS_FOR.
+    showKeys(on) {
+      const h=this.hud;
+      this.keysUntil=on?performance.now()+KEYS_FOR:0;
+      h.keys?.classList.toggle('faded',!on);
+      h.help?.setAttribute('aria-expanded',String(!!on));
+    },
+
+    showPlaces(open) {
+      const h=this.hud;
+      h.places?.classList.toggle('open',!!open);
+      h.placesToggle?.setAttribute('aria-expanded',String(!!open));
+    },
+
     updateHud(time) {
+      if(this.keysUntil && performance.now()>this.keysUntil) this.showKeys(false);
       if(time-this.hudAt<HUD_RATE) return;
       this.hudAt=time;
       const h=this.hud, alt=`${Math.max(0,Math.round(this.pos.y))} m`;

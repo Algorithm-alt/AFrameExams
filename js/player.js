@@ -13,8 +13,8 @@
   const surfaces=new Set(['plaza','paving','path','asphalt','deck','stone','deckWood',
     'woodLight','marble','carpet','rubber','gymFloor','rug','fabricTeal']);
   // Batch finishes that never obstruct the camera: lawns, lamp posts (indexed as
-  // slim poles instead) and the stair handrail/balusters.
-  const cameraIgnore=new Set(['grass','field','lampPost','rail','railPost']);
+  // slim poles instead) and the stair handrail/balusters; v4.9.6: the shower screens.
+  const cameraIgnore=new Set(['grass','field','lampPost','rail','railPost','showerGlass']);
   const ray=new T.Ray(), hit=new T.Vector3(), direction=new T.Vector3();
   const empty=[];
   const wrap=a=>Math.atan2(Math.sin(a),Math.cos(a));
@@ -365,14 +365,17 @@
       if(!this.mixer) return;
       const {Idle,Walk,Run}=this.actions;
       this.state=speed<.05?'Idle':speed>2.6?'Run':'Walk';
-      const moving=clamp(speed/.42,0,1), run=T.MathUtils.smoothstep(speed,1.85,3.45);
+      // v4.9.5: the run cycle blends in above the 2 m/s Normal pace (1.85 before).
+      const moving=clamp(speed/.42,0,1), run=T.MathUtils.smoothstep(speed,2.05,3.45);
       const weight=reset?1:1-Math.exp(-dt*23);
       Walk.weight+=(moving*(1-run)-Walk.weight)*weight;
       Run.weight+=(moving*run-Run.weight)*weight;
       Idle.weight=Math.max(0,1-Walk.weight-Run.weight);
       // The authored cycles advance 1.52 and 2.64 metres. Drive phase from accepted
       // travel, not input time, so hitting a wall cannot keep the feet marching.
-      this.phase=(this.phase+distance/(1.52+1.12*run))%1;
+      // Above a 4.5 m/s run (Fast and Fastest paces) the stride lengthens instead of
+      // the cadence rising, so the legs never flicker.
+      this.phase=(this.phase+distance/((1.52+1.12*run)*Math.max(1,speed/4.5)))%1;
       Walk.time=this.phase*Walk.getClip().duration;
       Run.time=this.phase*Run.getClip().duration;
       this.mixer.update(dt);
@@ -483,7 +486,9 @@
         this.drag=null;
         // A plain mouse click on open scenery (not a marker, door or board) starts
         // free mouse look. Dragging keeps working as before for casual visitors.
-        if(e.type==='pointerup' && drag.type==='mouse' && drag.travel<6 && !this.hovering()) this.requestLook();
+        // v4.9.6: nor does a click on a seat, station or switch the guest can use.
+        if(e.type==='pointerup' && drag.type==='mouse' && drag.travel<6 && !this.hovering() &&
+          !R.interactions?.objectAt?.(e.clientX,e.clientY)) this.requestLook();
       };
       listen('pointerup',release); listen('pointercancel',release); listen('lostpointercapture',release);
       listen('wheel',e=>{
@@ -763,9 +768,10 @@
       if(this.drone) {this.guest.object3D.visible=true; return;}
       const feet=this.rig.object3D.position;
       const camera=this.camera;
-      // First person needs more speed before counting as running (walk 1.9, run 4.3);
-      // third person keeps its original sprint blend.
-      const targetRun=smooth(speed,...(this.first?[2.3,3.9]:[1.9,3.6]));
+      // Running blends in above the Normal walking pace (2 m/s) and is complete at the
+      // Shift run (4 m/s); first person needs a little more speed (v4.9.5: third person
+      // started at 1.9 m/s, under the new Normal pace).
+      const targetRun=smooth(speed,...(this.first?[2.3,3.9]:[2.1,3.6]));
       this.run=snap?targetRun:this.run+(targetRun-this.run)*(1-Math.exp(-3*dt));
       const blending=this.blend<1;
       if(snap) this.blend=1;
@@ -885,11 +891,13 @@
       }
       // Bob amplitude fades in with walking pace and grows toward a run; the phase
       // advances with distance travelled, so it never runs while blocked by a wall.
-      const wanted=this.bob&&grounded?smooth(speed,.25,1.3)*(BOB.walk+(BOB.run-BOB.walk)*this.run):0;
+      // At the Fast and Fastest paces the cadence holds at a 4.5 m/s run and the bob
+      // softens, so quick travel stays comfortable.
+      const wanted=this.bob&&grounded?smooth(speed,.25,1.3)*(BOB.walk+(BOB.run-BOB.walk)*this.run)*(1-.5*smooth(speed,5,10)):0;
       if(!snap&&dt>0) {
         const rate=wanted>this.bobAmp?6:9;
         this.bobAmp+=(wanted-this.bobAmp)*(1-Math.exp(-rate*dt));
-        this.bobPhase=(this.bobPhase+speed*dt/(BOB.step+(BOB.stepRun-BOB.step)*this.run)*Math.PI)%(Math.PI*2);
+        this.bobPhase=(this.bobPhase+Math.min(speed,4.5)*dt/(BOB.step+(BOB.stepRun-BOB.step)*this.run)*Math.PI)%(Math.PI*2);
         this.idlePhase=(this.idlePhase+dt*Math.PI*2*IDLE.rate)%(Math.PI*2);
       }
       const idle=this.bob&&grounded?1-smooth(speed,.06,.45):0;

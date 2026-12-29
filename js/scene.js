@@ -30,7 +30,7 @@
         <a-entity id="drone-camera" camera="active: false; fov: 60; near: 0.1; far: 900"></a-entity>
       </a-entity>
       <a-entity cursor="rayOrigin: mouse; fuse: false" raycaster="objects: .interactive [geometry]; far: 31; interval: 40"></a-entity>
-      <a-entity id="architecture" resort-architecture></a-entity>
+      <a-entity id="architecture" resort-architecture interior-visibility></a-entity>
       ${world.markup}
       <a-entity id="environment" day-night-cycle="time: 14; auto: true; cycleSeconds: 600"></a-entity>
     </a-scene>`;

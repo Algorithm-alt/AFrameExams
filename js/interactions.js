@@ -25,36 +25,122 @@
       if(R.player.clearance(origin,delta,true,el)<delta.length()-.08) return Infinity;
       return distance+(1-facing)*2+(marker?1:0);
     }
+    // v4.9.5: seats, beds, loungers and gym stations (js/activities.js) compete with
+    // the interactive objects; while one is in use the prompt is "Get up".
+    let activity=null;
     function scan(cam) {
-      nearest=null;
+      nearest=null; activity=null;
+      const acts=R.activities, busy=!!acts?.active;
       let best=Infinity;
-      for(let i=0;i<targets.length;i++) {
-        const el=targets[i];
-        if(!el.components['interactive-object']?.data.enabled) continue;
-        const value=score(el,cam);
-        if(value<best) {nearest=el; best=value;}
+      if(!busy) {
+        for(let i=0;i<targets.length;i++) {
+          const el=targets[i];
+          if(!el.components['interactive-object']?.data.enabled) continue;
+          const value=score(el,cam);
+          if(value<best) {nearest=el; best=value;}
+        }
+        if(!(R.drone && R.drone.active)) {
+          const found=acts?.nearest(rig.object3D.position,cam.yaw);
+          if(found && found.score<best) {activity=found.anchor; nearest=null;}
+        }
       }
       const door=nearest?.components['door-interaction'];
-      const text=door?(door.isOpen()?'Close door':'Open door'):
+      const text=busy?acts.leaveLabel:activity?acts.labelOf(activity):door?(door.isOpen()?'Close door':'Open door'):
         nearest?.components['interactive-object'].data.label || 'Interact';
       if(label.textContent!==text) {
         label.textContent=text;
         button.setAttribute('aria-label',text);
       }
-      if(button.disabled===Boolean(nearest)) button.disabled=!nearest;
+      const on=Boolean(nearest||activity||busy);
+      if(button.disabled===on) button.disabled=!on;
+    }
+    this.refresh=()=>{lastScan=-Infinity;};
+    // v4.9.6: a small "E · label" tag floats over whatever E would use (seat, station,
+    // switch, door, board), so the objects the guest can use are easy to find. It
+    // follows the object every frame; the choice itself is rescanned every 100 ms.
+    const hint=document.getElementById('act-hint'), hintText=hint?.querySelector('span');
+    const at=new T.Vector3();
+    function hintPoint() {
+      const a=activity;
+      if(a) {
+        if(a.zone) {
+          const p=rig.object3D.position, [x0,x1,z0,z1]=a.zone;
+          return at.set(Math.min(Math.max(p.x,x0+.4),x1-.4),a.water+.7,Math.min(Math.max(p.z,z0+.4),z1-.4));
+        }
+        if(a.toggle==='airCon' && a.kit) return at.set(a.kit.x,a.kit.y+.55,a.kit.z);
+        if(a.toggle==='fan') return at.set(a.x,a.y+2.7,a.z);
+        if(a.kind==='toggle') return at.set(a.x,a.y+.85,a.z);
+        return at.set(a.x,Math.max(a.seat,a.y+.5)+.75,a.z);
+      }
+      if(!nearest) return null;
+      nearest.object3D.getWorldPosition(at);
+      const door=nearest.components['door-interaction'];
+      if(door) {
+        at.add(delta.set(door.data.width*.5,0,0).applyQuaternion(nearest.object3D.getWorldQuaternion(new T.Quaternion())));
+        at.y+=1.9;
+      } else at.y+=.55;
+      return at;
+    }
+    function placeHint(cam) {
+      if(!hint) return;
+      const busy=R.activities?.active, show=!busy && !(R.drone&&R.drone.active) && !R.ui.blocked() && (activity||nearest);
+      const p=show && hintPoint();
+      if(p) {
+        p.project(cam.cameraEl.getObject3D('camera'));
+        if(p.z<1 && Math.abs(p.x)<1.05 && Math.abs(p.y)<1.05) {
+          hint.style.transform=`translate(${((p.x+1)/2*innerWidth).toFixed(1)}px,${((1-p.y)/2*innerHeight).toFixed(1)}px) translate(-50%,-100%)`;
+          if(hintText.textContent!==label.textContent) hintText.textContent=label.textContent;
+          if(hint.hidden) hint.hidden=false;
+          return;
+        }
+      }
+      if(!hint.hidden) hint.hidden=true;
     }
     this.updateNearby=(time,cam)=>{
-      if(time-lastScan<100) return;
-      lastScan=time;
-      scan(cam);
+      if(time-lastScan>=100) {
+        lastScan=time;
+        scan(cam);
+      }
+      placeHint(cam);
     };
     rig.addEventListener('resort-teleported',()=>{lastScan=-Infinity;});
     this.useNearby=()=>{
       if(R.ui.blocked()) return;
-      scan(rig.components['resort-walk'].camera);
-      if(!nearest) return R.ui.toast('Move closer and face a marker, board, door or bell');
+      const walk=rig.components['resort-walk'];
+      if(R.activities?.active) {R.activities.stop(); return;}
+      scan(walk.camera);
+      if(activity) {R.activities.start(activity,walk); return;}   // toggles switch in start()
+      if(!nearest) return R.ui.toast('Move closer and face a marker, board, door, bell or seat');
       nearest.components['interactive-object'].onClick();
     };
+    // v4.9.6: in third person (no mouse look), clicking a seat, station, switch or the
+    // pool uses it when the guest is within reach, or says to walk closer.
+    const ray=new T.Raycaster();
+    // The usable object under a screen point (third person, no mouse look), or null.
+    // js/player.js asks first, so such a click does not also start mouse look.
+    this.objectAt=(cx,cy)=>{
+      const walk=rig.components['resort-walk'], acts=R.activities;
+      if(!acts || !walk || walk.camera.first || document.pointerLockElement || R.drone?.active || R.ui.blocked()) return null;
+      if(!tip.hidden) return null;   // a marker, door or board has the click
+      const camera=walk.camera.cameraEl.getObject3D('camera'), rect=scene.canvas.getBoundingClientRect();
+      ray.setFromCamera({x:(cx-rect.left)/rect.width*2-1,y:-(cy-rect.top)/rect.height*2+1},camera);
+      const hit=acts.pick(ray.ray.origin,ray.ray.direction,rig.object3D.position);
+      // Walls between the lens and the object rule it out.
+      if(!hit || R.player.clearance(ray.ray.origin,delta.copy(ray.ray.direction).multiplyScalar(hit.distance),true)<hit.distance-.6) return null;
+      return hit;
+    };
+    scene.addEventListener('click',e=>{
+      const walk=rig.components['resort-walk'], acts=R.activities;
+      if(moved || e.target!==scene.canvas) return;
+      const hit=this.objectAt(e.clientX,e.clientY);
+      if(!hit) return;
+      if(acts.active) {acts.stop(); return;}
+      const p=rig.object3D.position, a=hit.anchor, near=acts.nearest(p,walk.camera.yaw);
+      const close=near?.anchor===a || (a.zone ? true : Math.hypot(a.x-p.x,a.z-p.z)<=(a.reach||1.5)+.3 && Math.abs(p.y-a.y)<.7);
+      const edge=a.zone ? Math.hypot(p.x-Math.min(Math.max(p.x,a.zone[0]),a.zone[1]),p.z-Math.min(Math.max(p.z,a.zone[2]),a.zone[3])) : 0;
+      if(close && edge<=1.6) acts.start(a,walk);
+      else R.ui.toast(`Walk closer first · ${acts.labelOf(a)}`);
+    });
     let drag, moved=false;
     this.wasDragging=()=>moved;
     scene.addEventListener('pointerdown',e=>{ drag=[e.clientX,e.clientY]; moved=false; },true);

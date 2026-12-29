@@ -13,11 +13,37 @@
   const board = (mat,w,h,z) => part(mat, `plane; width: ${w}; height: ${h}`,0,0,z);
   const hit = (r,h) => group(`geometry="primitive: cylinder; radius: ${r}; height: ${h}" material="transparent: true; opacity: 0; depthWrite: false"`, '');
 
+  /*
+   * Stage 2C: buildings whose indoor furniture is drawn only while the active camera
+   * is near (interior-visibility, below). `zone` is the furniture zone the building's
+   * pieces are merged in; `walls` (x0, x1, z0, z1) is the inner footprint that decides
+   * which pieces are indoors (verandas, decks and the balcony lie outside it and stay
+   * drawn); `bounds` (x0, x1, y0, y1, z0, z1) is the whole building with its roof,
+   * eaves and verandas, measured from the built geometry, for the camera distance.
+   * The Garden Villa and the Lagoon Villa share the 'villas' zone but switch apart.
+   * `range` [show, hide] is the switching distance in metres: shown under `show`, hidden
+   * over `hide`. It is set per building from night-time pop-in tests: open-sided and
+   * glazed interiors that read from further away switch further out.
+   */
+  const INTERIORS = {
+    reception:   {zone:'reception',  walls:[-14.8,14.8,16.2,29.7],     bounds:[-16.8,16.8,0,9.1,14.2,33.7],     range:[75,80]},
+    dining:      {zone:'dining',     walls:[-39.2,-18.8,-3.8,10.6],    bounds:[-40.5,-15.5,0,12.9,-9.4,13.4],   range:[75,80]},
+    conference:  {zone:'conference', walls:[26.1,49.9,-47.1,-30.0],    bounds:[23.9,52.1,0,9.4,-49.4,-26.9],    range:[75,80]},
+    fitness:     {zone:'fitness',    walls:[-47.1,-24.9,-42.25,-29.8], bounds:[-48.5,-23.8,0,7.5,-43.5,-26.6],  range:[55,60]},
+    gardenVilla: {zone:'villas',     walls:[-36.6,-22.4,-72.0,-60.0],  bounds:[-38.1,-21.2,0,11.3,-73.3,-57.0], range:[65,70]},
+    lagoonVilla: {zone:'villas',     walls:[-9.9,3.9,-72.1,-59.9],     bounds:[-10.6,4.6,0,7.9,-73.1,-56.7],    range:[75,80]},
+  };
+  const roomAt = (zone,x,z) => Object.keys(INTERIORS).find(id => {
+    const {zone:zn, walls:[x0,x1,z0,z1]} = INTERIORS[id];
+    return zn === zone && x >= x0 && x <= x1 && z >= z0 && z <= z1;
+  }) || null;
+
   // `extend` (optional) receives the Stage G architectural kit after the resort is
   // built; scene.js passes nothing. It is the seam used by out-of-repo test scenes.
   function buildWorld(extend) {
     const batches = new Map();
     const attrs = [];
+    R.activities?.clear();
     const unit = new T.Object3D();
     // Reuse unit geometry. Dimensions, pitch and yaw are baked into instance matrices.
     // `geo` ({key, spec}) gives a batch its own unit geometry (roofs); the shape name
@@ -117,7 +143,11 @@
     }
     function furn(spec,x,y,z,yaw=0,o={}) {
       const k = R.furniture.kit(spec), c = Math.cos(yaw*rad), s = Math.sin(yaw*rad);
+      // v4.9.5: seats, beds, loungers and gym stations become activity anchors (js/activities.js).
+      // v4.9.6: `act` adjusts the anchor (the floor under a wall unit, a drink served).
+      if (o.activity !== false) R.activities?.register(Array.isArray(spec) ? spec : [spec], x, y, z, yaw, o.act);
       const matrix = new T.Matrix4().makeRotationY(yaw*rad).setPosition(x,y,z);
+      const room = roomAt(zone,x,z);   // Stage 2C: indoors in this building, or null
       for (const [slot,{geometry,size,centre}] of Object.entries(k.slots)) {
         const mat = (o.mats && o.mats[slot]) || k.mats[slot];
         const loose = k.loose.includes(slot);
@@ -125,13 +155,16 @@
         const fam = R.materials.family(mat), group = fam ? fam.material : mat;
         const key = zone + ':' + group;
         if (!furniture.has(key)) furniture.set(key, {mat:group, outdoor:OUTDOOR.has(zone), items: []});
-        furniture.get(key).items.push({geometry, matrix, color: fam && fam.color});
+        furniture.get(key).items.push({geometry, matrix, color: fam && fam.color, room});
         if (!loose && o.index !== false) {
           const [ox,oy,oz] = centre;
           indexBox(mat,x+ox*c+oz*s,y+oy,z-ox*s+oz*c,size[0],size[1],size[2],yaw);
         }
       }
     }
+    // v4.9.6: a wall-mounted split air conditioner, its bottom centre on the wall face
+    // at height y, facing the room along yaw; switched from the floor 1.3 m in front.
+    const airCon = (x,y,z,yaw,floor,reach) => furn('airCon',x,y,z,yaw,{act:reach?{y:floor,reach}:{y:floor}});
     const box = (...args) => mesh('box', ...args);
     const ball = (m,x,y,z,r,sy=1) => mesh(m.startsWith('flower')?'bloom':'ball',m,x,y,z,r,r*sy,r);
     const cyl = (m,x,y,z,r,h) => mesh('column',m,x,y,z,r,h,r);
@@ -151,13 +184,14 @@
       if (y-h/2 < 2) block(x,z,w,d,tag,yaw);
     }
     function model(name,x,y,z,yaw=0,size=1) {
+      if (name === 'lounger') R.activities?.register(['lounger'], x, y, z, yaw);   // v4.9.5
       const wind = name === 'palm' ? `sway-animation="amp: 0.65; phase: ${x+z}"` : '';
       attrs.push(group(`${point(x,y,z)} rotation="0 ${yaw} 0" scale="${size} ${size} ${size}" ${wind}
         data-model="${name}" gltf-model="url(assets/models/${name}.glb)" shadow="cast: true; receive: true"`, ''));
     }
     function light(x,y,z,power,color='#ffce88') {
       attrs.push(group(`${point(x,y,z)} data-night-light data-base-intensity="${power}"
-        light="type: point; color: ${color}; intensity: 1; distance: 17; decay: 1.65"`,''));
+        light="type: point; color: ${color}; intensity: 1; distance: 24; decay: 1.65"`,''));   // v4.9.5: 24 m reach (17 before)
     }
     // Recessed canopy downlight (v4.9 night lighting, no light source): a lit lens in
     // the soffit at `ceil`, its glare on the soffit and its spill on the floor below
@@ -178,7 +212,7 @@
     // corner mullions under a two-step metal roof, bronze finial). As before, nothing
     // here is a camera obstacle: lamp-post metal is camera-ignored, the base is under
     // 0.4 m and narrower than 0.4 m, trim is not indexed; the pole entry covers it.
-    function streetLamp(x,z) {
+    function streetLamp(x,z,pool=14) {
       const tr=(m,y,w,h,d,dx=0,dz=0)=>mesh('trim',m,x+dx,y,z+dz,w,h,d,0,0,0,null,false);
       box('stone',x,0.19,z,0.36,0.38,0.36);
       tr('bronze',0.395,0.3,0.03,0.3);
@@ -189,7 +223,7 @@
       box('lampPost',x,3.675,z,0.36,0.05,0.36);
       box('lampPost',x,3.73,z,0.22,0.06,0.22);
       tr('bronze',3.8,0.05,0.08,0.05);
-      mesh('plane','lightPool',x,0.1,z,11,11,1,0,-90);
+      mesh('plane','lightPool',x,0.1,z,pool,pool,1,0,-90);   // v4.9.5: 14 m (11 before)
       block(x,z,0.34,0.34,'lamp');
       poles.push({x,z,r:0.09,top:3.9});
     }
@@ -1088,6 +1122,9 @@
       infoBoard('reception',11.3,0.27,28.55,-28);
       light(-4.5,3.4,23,30);
       light(8.2,3.4,25,24);
+      // v4.9.6: air conditioning on the rear wall, over the artworks and by the staff door.
+      airCon(9.0,3.95,16.33,180,0.27);
+      airCon(-13.45,3.3,16.33,180,0.27);
       for (const x of [-11.7,-5.9,5.9,11.7]) downlight(x,4.55,28.5,0.27);
       receptionShell();
     }
@@ -1182,14 +1219,27 @@
         for(let i=0;i<12;i++) cyl(i%3?'bottleGreen':'bottleAmber',34.9+0.38*i,y+0.19,-3.66,0.067,0.32);
       }
       for (const x of [35.55,37,38.45]) {
-        furn(['barStool',1,0.74],x,0.18,-0.98,0,{mats:{frame:'teak',seat:'fabricSand'}});
+        // v4.9.6: a guest at the pool bar is served a coconut cooler (counter top 1.355 m).
+        furn(['barStool',1,0.74],x,0.18,-0.98,0,{mats:{frame:'teak',seat:'fabricSand'},act:{serve:[x,1.36,-1.72,'juice'],work:1.175}});
         block(x,-0.98,0.45,0.45,'stool');
       }
+      // v4.9.6: swimming. The water (x 15.07..36.93, z -0.45..10.45, surface 0.125) is
+      // entered from the deck at the edge point nearest the guest; the floor is -1.30
+      // with the three entry steps at the west end (tops -0.135, -0.495, -0.855).
+      R.activities?.add({name:'pool',kind:'swim',label:'Swim in the pool',leave:'Get out of the pool',
+        x:26,z:5,y:0.18,seat:0.125,zone:[15.07,36.93,-0.45,10.45],margin:0.42,water:0.125,floor:-1.30,deck:0.18,
+        steps:[[15.07,15.76,2.5,7.5,-0.135],[15.76,16.42,2.5,7.5,-0.495],[16.42,17.08,2.5,7.5,-0.855]]});
       poolPavilion();
       box('signBoard',37,2.56,-1.16,4.86,0.88,0.11);
       signFrame(37,2.56,-1.16,4.86,0.88,0.11);
       sign('signPool',37,2.56,-1.09,4.3,0.84);
       fountain(37.6,12.3,0.18,true);
+      // v4.9.6: six places in the spa (water at 0.99 m), backs to the rim, facing the jets.
+      for (let i=0;i<6;i++) {
+        const a=(i+0.5)*Math.PI/3, x=37.6+Math.sin(a)*1.38, z=12.3+Math.cos(a)*1.38;
+        R.activities?.add({name:'spa',kind:'soak',label:'Relax in the spa',leave:'Get out of the spa',
+          x,z,y:0.42,seat:0.86,yaw:Math.atan2(x-37.6,z-12.3),reach:1.6});
+      }
       infoBoard('pool',19,0.06,16.3,16);
       light(26,1,5,52,'#62efff');
       light(37,2.3,-1,18);
@@ -1345,6 +1395,7 @@
           mesh('trim','bronze',s*x,0.735,z,0.21,0.03,0.21,0,0,0,null,false);
           box('lamp',s*x,0.83,z,0.18,0.16,0.18);
           box('gold',s*x,0.935,z,0.22,0.05,0.22);
+          mesh('plane','downPool',s*x,0.09,z,3.2,3.2,1,0,-90);   // v4.9.5: its glow on the path at night
         }
       }
       palms.forEach(([x,z],i)=> {
@@ -1656,9 +1707,14 @@
       box('screen',-22.3,0.9,-2.38,1.15,0.75,0.04);
       for (let i=0;i<6;i++) {
         const x=-34.25+i*2.1;
-        furn('barStool',x,0.27,0.15,0);
+        // v4.9.6: a guest at the bar is served a coffee on the counter (top 1.40 m).
+        furn('barStool',x,0.27,0.15,0,{act:{serve:[x,1.405,-0.56,'coffee'],work:1.13}});
         block(x,0.15,0.45,0.45,'stool');
       }
+      // v4.9.6: air conditioning on the rear wall above the back bar, switched from
+      // either side of the counter (3.3 m reach).
+      airCon(-32.0,3.05,-3.65,180,0.27,3.3);
+      airCon(-25.5,3.05,-3.65,180,0.27,3.3);
       for (const x of [-34.5,-23.5]) for (const z of [2.4,5.6,8.8]) diningSet(x,0.27,z);
       // Woven rattan pendants over every table (no collision: they hang above heads).
       for (const x of [-34.5,-23.5]) for (const z of [2.4,5.6,8.8]) furn(['pendant',1.5,0.3],x,4.37,z,0,{index:false});
@@ -1862,6 +1918,106 @@
       screen('wood',[lx-0.1,rz-0.02],[lx+6.35,rz-0.02],0.5,3.3,
         {type:'louvres',tilt:12,spacing:0.16,size:[0.14,0.025],frame:{mat:'woodDark',size:[0.1,0.12]},panels:2,index:'members'});
     }
+    /*
+     * Stage 3: Garden Villa rooms in its one 14.2 x 12 m space (inner faces x -36.43 ..
+     * -22.57, z -71.85 .. -59.85; deck floor top 0.31).
+     *  - Bedroom behind a slatted timber screen (z -67.35, top 2.91 m) from the west glazing
+     *    to the bathroom, with a 3 m opening on the bed's axis (x -31 .. -28). The trusses'
+     *    ties are at 4.6 m; the fan's blades (3.75 m) reach z -67.15.
+     *  - A full-width timber headboard wall on the back wall; the wardrobe backs onto the
+     *    screen, facing the bed.
+     *  - Bathroom in the rear east corner (x -26 .. -22.6, z -71.85 .. -67.3): plastered
+     *    partitions 2.7 m high, open above under the raked roof, a 1.2 m doorway off the
+     *    bed lane, a stone floor (top 0.33, walkable), a glass-screened rain shower, a
+     *    freestanding bath, a vanity with basin and round mirror, and a toilet. A slatted
+     *    screen on a plaster backing closes the east glazing beside it.
+     *  - Living area: a side table by the sofa and a tea and coffee cabinet; a reading
+     *    corner beside the desk on a larger rug. The artwork and the vase move here.
+     * Partitions and screens are architecture (always drawn); the furniture merges into
+     * the villa's interior meshes (interior-visibility).
+     */
+    function gardenVillaInterior() {
+      const fl=0.31, y=0.33, sz=-67.31;   // the frame's south face is flush with the bathroom wall
+      screen('wood',[-36.43,sz],[-26.06,sz],fl,fl+2.6,{frame:{mat:'woodDark',size:[0.08,0.1]},panels:3,spacing:0.11,
+        size:[0.05,0.07],gaps:[[5.43,8.43]],index:'members',collide:true});
+      // Headboard wall: boarded timber with fine joints and a capping rail.
+      const hx0=-36.43, hx1=-26.06, hz=-71.8, hc=(hx0+hx1)/2;
+      box('wood',hc,fl+1.3,hz,hx1-hx0,2.6,0.1);
+      box('woodDark',hc,fl+2.625,hz+0.01,hx1-hx0,0.05,0.13);
+      for (let x=hx0+0.6;x<hx1-0.3;x+=0.6) box('woodDark',x,fl+1.3,hz+0.052,0.012,2.55,0.006);
+      block(hc,hz,hx1-hx0,0.1,'wall');
+      furn(['wardrobe',2.0,2.3,0.6],-34.9,fl,-67.7,0);
+      block(-34.9,-67.7,2.0,0.6,'cabinet');
+      sign('artHaven',-26.075,1.86,-70.2,1.2,1.5,-90);   // the 4:5 print, on the bedroom side
+
+      // Bathroom shell.
+      const top=fl+2.7, pm=(fl+top)/2;
+      solid('plaster',-24.315,pm,-67.30,3.49,2.7,0.12,'wall');        // north: x -26.06 .. -22.57
+      solid('plaster',-26.0,pm,-70.205,0.12,2.7,3.29,'wall');         // west: z -71.85 .. -68.56
+      box('plaster',-26.0,(fl+2.1+top)/2,-67.96,0.12,top-fl-2.1,1.2);  // over the doorway
+      box('paving',-24.275,0.32,-69.605,3.33,0.02,4.49);
+      walk(-25.94,-22.61,-71.85,-67.36,y);
+      box('plaster',-22.63,(fl+3.76)/2,-69.605,0.04,3.76-fl,4.49);    // privacy backing
+      screen('wood',[-22.69,-71.85],[-22.69,-67.36],fl,3.76,{spacing:0.1,size:[0.045,0.04],index:'proxy'});
+      // Fittings.
+      furn(['rainShower',1.24,1.5],-23.33,y,-71.10,180);
+      box('showerGlass',-23.965,y+1.0,-71.10,0.012,2.0,1.5);   // v4.9.6: camera looks in through it
+      box('showerGlass',-23.665,y+1.0,-70.35,0.6,2.0,0.012);
+      block(-23.33,-71.10,1.26,1.5,'shower');
+      furn(['bathtub',1.7,0.8],-25.0,y,-71.32,0);
+      block(-25.0,-71.32,1.7,0.8,'bath');
+      furn(['vanity',1.2,0.5],-22.96,y,-68.6,90);
+      block(-22.96,-68.6,0.5,1.2,'counter');
+      furn(['roundMirror',0.35],-22.72,y+1.62,-68.6,90);
+      furn('toilet',-25.61,y,-69.6,-90);
+      block(-25.61,-69.6,0.66,0.4,'toilet');
+
+      // Living area and reading corner.
+      furn(['cafeTable',0.22,0.5],-35.75,fl,-62.15);
+      block(-35.75,-62.15,0.44,0.44,'table');
+      furn(['teaCabinet',1.2,0.45,0.9],-36.2,fl,-66.1,-90);
+      block(-36.2,-66.1,0.45,1.2,'cabinet');
+      furn(['vase',0.72],-31.55,fl,-66.85);
+      block(-31.55,-66.85,0.35,0.35,'pot');
+      box('rug',-24.4,0.315,-64.9,3.2,0.02,4.4);
+      furn('armchair',-23.55,fl,-63.55,135,{mats:{upholstery:'fabricSand',pillow:'fabricTeal'}});
+      block(-23.55,-63.55,1.0,1.0,'chair');
+      furn(['cafeTable',0.25,0.5],-24.55,fl,-62.95);
+      block(-24.55,-62.95,0.5,0.5,'table');
+      furn('floorLamp',-22.95,fl,-62.75);
+    }
+    /*
+     * Stage 3: Lagoon Villa ground-floor shower room in the rear west corner (x -9.43 ..
+     * -6.4, z -71.75 .. -68.7): full-height plastered partitions to the ceiling (3.41 m)
+     * with a 1.2 m doorway in the east wall, a stone floor, a glass-screened shower, a
+     * toilet, a vanity with basin and round mirror, and a slatted privacy screen inside
+     * the west glazing. The console, lamp and vase stand against its north wall, facing
+     * the living room.
+     */
+    function lagoonVillaInterior(lx) {
+      const fl=0.31, y=0.33, ceil=3.41, ph=ceil-fl, pm=(fl+ceil)/2, xe=lx-3.4;   // east wall x -6.4
+      solid('plaster',(lx-6.43+xe+0.06)/2,pm,-68.70,xe+0.06-(lx-6.43),ph,0.12,'wall');   // north
+      solid('plaster',xe,pm,-70.855,0.12,ph,1.79,'wall');                                // east: z -71.75 .. -69.96
+      box('plaster',xe,(fl+2.1+ceil)/2,-69.36,0.12,ceil-fl-2.1,1.2);                     // over the doorway
+      box('paving',lx-4.945,0.32,-70.255,2.97,0.02,2.99);
+      walk(lx-6.43,xe-0.06,-71.75,-68.76,y);
+      box('plaster',lx-6.41,pm,-70.255,0.04,ph,2.99);                                    // privacy backing
+      screen('wood',[lx-6.36,-71.75],[lx-6.36,-68.76],fl,ceil,{spacing:0.1,size:[0.045,0.04],index:'proxy'});
+      furn(['rainShower',1.2,1.3],lx-5.74,y,-71.10,180);
+      box('showerGlass',lx-5.13,y+1.0,-71.10,0.012,2.0,1.3);   // v4.9.6: camera looks in through it
+      box('showerGlass',lx-6.04,y+1.0,-70.45,0.6,2.0,0.012);
+      block(lx-5.74,-71.10,1.21,1.3,'shower');
+      furn('toilet',lx-4.25,y,-71.42,180);
+      block(lx-4.25,-71.42,0.4,0.66,'toilet');
+      furn(['vanity',1.2,0.5],lx-6.09,y,-69.55,-90);
+      block(lx-6.09,-69.55,0.5,1.2,'counter');
+      furn(['roundMirror',0.33],lx-6.33,y+1.62,-69.55,-90);
+      // Console, lamp and vase, moved from the back wall.
+      furn(['desk',1.8,0.45],lx-4.9,fl,-68.415,180);
+      block(lx-4.9,-68.415,1.8,0.45,'cabinet');
+      furn('tableLamp',lx-5.5,1.07,-68.45);
+      furn('vase',lx-4.3,1.07,-68.415);
+    }
     function villas() {
       const lx=-3, lz=-66;   // Lagoon Villa centre; all its X positions follow lx
       box('path',-17.4,0.025,-20.5,3.0,0.06,69);
@@ -1952,16 +2108,12 @@
       }
       furn(['bench',1.5,0.42],gx,0.31,-69.15);
       block(gx,-69.15,1.5,0.42,'bench');
-      sign('artHaven',gx+3.6,2.3,-71.8,2.0,2.5);
-      furn(['wardrobe',2.0,2.3,0.6],-34.95,0.31,-71.5,180);
-      block(-34.95,-71.5,2.0,0.6,'cabinet');
+      // Stage 3: the artwork, the wardrobe and the vase move (gardenVillaInterior()).
       furn(['desk',1.3,0.6],-23.05,0.31,-66.2,90);
       block(-23.05,-66.2,0.6,1.3,'desk');
       chair(-23.85,0.31,-66.2,-90,'fabricSand');
       furn('tableLamp',-23.0,1.07,-66.7);
       furn('tableDecor',-23.05,1.07,-66.0,90);
-      furn(['vase',0.72],-23.75,0.31,-71.35);
-      block(-23.75,-71.35,0.35,0.35,'pot');
       // Living area by the west glazing: sofa, coffee table, armchair, floor lamp.
       box('rugTeal',-33.4,0.315,-63.6,3.8,0.02,2.9);
       furn(['sofa',2.2],-35.75,0.31,-63.6,-90);
@@ -1972,13 +2124,21 @@
       furn('armchair',-32.4,0.31,-63.3,90,{mats:{upholstery:'fabricGold',pillow:'fabricTeal'}});
       block(-32.4,-63.3,0.85,0.85,'chair');
       furn('floorLamp',-35.9,0.31,-61.5);
-      // Linen curtains gathered at the corners of the glazing.
-      for (const s of sides) for (const z of [-71.25,-60.85]) furn(['curtain',0.9,3.25],gx+s*6.82,0.31,z,90);
+      // Linen curtains gathered at the corners of the glazing (Stage 3: none in the
+      // bathroom corner, which has a privacy screen).
+      for (const s of sides) for (const z of [-71.25,-60.85]) if (s<0 || z>-70) furn(['curtain',0.9,3.25],gx+s*6.82,0.31,z,90);
       for (const x of [-35.95,-23.05]) furn(['curtain',0.9,3.25],x,0.31,-60.4);
+      gardenVillaInterior();
       // G1: the fan's downrod now reaches the beam between the trusses' king posts.
       cyl('metalDark',gx,4.33,-66.0,0.04,1.16);
-      attrs.push(group(`${point(gx,3.75,-66.0)} rotating-object="speed: 95"`,repeat(4,i=>group(`rotation="0 ${i*90} 0"`,
+      attrs.push(group(`id="garden-villa-fan" ${point(gx,3.75,-66.0)} rotating-object="speed: 95"`,repeat(4,i=>group(`rotation="0 ${i*90} 0"`,
         part('woodDark','box; width: 1.15; height: 0.045; depth: 0.2',0.6,0,0)))));
+      // v4.9.6: the fan switches on and off from beneath it; air conditioning over the
+      // bedroom (back wall, west of the bed) and the living area (the bathroom
+      // partition's north face, top 3.01 m, above the desk corner).
+      R.activities?.add({name:'fan',kind:'toggle',toggle:'fan',el:'garden-villa-fan',x:gx,z:-65.4,y:0.31,reach:2.4});
+      airCon(-34.0,3.02,-71.85,180,0.31);
+      airCon(-24.6,2.6,-67.24,180,0.31);
       model('lounger',gx-2.5,0.37,-58.8,0);
       block(gx-2.5,-58.8,0.71,1.95,'lounger');
       // Veranda: teak lounge chair facing the garden, with a side table.
@@ -2110,11 +2270,10 @@
         block(lx-2.75,z,0.85,0.85,'chair');
       }
       furn('floorLamp',lx-6.1,0.31,-63.55);
-      furn(['desk',1.8,0.45],lx-3.7,0.31,-71.45,180);
-      block(lx-3.7,-71.45,1.8,0.45,'cabinet');
-      furn('tableLamp',lx-4.3,1.07,-71.5);
-      furn('vase',lx-3.1,1.07,-71.45);
-      for (const z of [-71.3,-60.7]) furn(['curtain',0.9,3.0],lx-6.35,0.31,z,90);
+      // Stage 3: the console, lamp and vase move to the shower room's north wall, and
+      // the rear west curtain gives way to its privacy screen (lagoonVillaInterior()).
+      furn(['curtain',0.9,3.0],lx-6.35,0.31,-60.7,90);
+      lagoonVillaInterior(lx);
       // Dining for four west of the staircase, under a rattan pendant.
       const diningX=lx+1.7;
       table(diningX,0.31,-64.0,1.5,0.85,'woodLight');
@@ -2131,7 +2290,8 @@
       furn(['island',3.2,0.8],lx+3.5,0.31,-69.9,180);
       block(lx+3.5,-69.9,3.2,0.8,'counter');
       for (const x of [lx+2.5,lx+3.6]) {
-        furn(['barStool',1,0.58],x,0.31,-68.95,0);
+        // v4.9.6: a coffee is served on the island (top 1.23 m).
+        furn(['barStool',1,0.58],x,0.31,-68.95,0,{act:{serve:[x,1.232,-69.42,'coffee'],work:0.92}});
         block(x,-68.95,0.42,0.42,'stool');
       }
       // Upstairs suite: bed with bedside tables and lamps, bench, wardrobe, reading
@@ -2151,6 +2311,10 @@
       chair(seat,3.89,-69.6,-90,'fabricTeal');
       furn('tableLamp',writing,4.65,-70.0);
       for (const x of [lx-5.2,lx-0.15]) furn(['curtain',0.9,2.55],x,3.89,-61.28);
+      // v4.9.6: air conditioning in the upstairs suite (back wall, ceiling 6.79 m) and
+      // downstairs on the shower room's north wall, facing the living room.
+      airCon(lx+3.2,6.19,-71.275,180,3.89);
+      airCon(lx-4.9,2.75,-68.64,180,0.31);
       model('lounger',lx+2.2,0.37,-58.8,0);
       block(lx+2.2,-58.8,0.71,1.95,'lounger');
       for (const x of [lx-6.1,lx+6.1]) {
@@ -2230,7 +2394,11 @@
       const n=112, shore=curve.getSpacedPoints(n).slice(0,n);
       const GROUPS=[[9,0.5],[25,1],[34,0.75],[44,1],[50,0.65],[64,0.9],[72,1],[79,0.65],[95,0.85],[106,0.55]];
       const bed=[], colors=[], faces=[], water=[], fan=[];
-      const rock=siteShape('bankRock','stoneDark',new T.IcosahedronGeometry(1),true);
+      // Stage 2C: the main boulder of each group casts a shadow; the smaller stones
+      // beside and between them (same geometry and material) do not.
+      const rockGeometry=new T.IcosahedronGeometry(1);
+      const rock=siteShape('bankRock','stoneDark',rockGeometry,true);
+      const stone=siteShape('bankStone','stoneDark',rockGeometry);
       const reed=siteShape('rushes','famBloom',rushGeometry());
       const pad=siteShape('lily','famBloom',lilyGeometry());
       const gaps=(x,z)=>(z<-71.5 && x>11.6 && x<13.3) || (x>26.4 && z>-67.4 && z<-65.9);
@@ -2261,10 +2429,10 @@
           g=Math.max(g,k*Math.exp(-((d/2.1)**2)));
         }
         const yaw=Math.atan2(-tz,tx)/rad, tone=[0xfff6dc,0xc8c5be,0xe1d2b4,0xffedd3,0xd8cbb8][i%5];
-        const at=(o,y,w,h,d,turn,c)=>rock(x+tz*o,y,z-tx*o,w,h,d,yaw+turn,c);
+        const at=(o,y,w,h,d,turn,c,big=false)=>(big?rock:stone)(x+tz*o,y,z-tx*o,w,h,d,yaw+turn,c);
         if(!gap && g>0.28) {
           const s=g*(0.75+0.25*rnd());
-          at(0.04+0.08*rnd(),0.04,0.26+0.5*s,0.1+0.32*s,0.2+0.32*s,rnd()*40-20,tone);
+          at(0.04+0.08*rnd(),0.04,0.26+0.5*s,0.1+0.32*s,0.2+0.32*s,rnd()*40-20,tone,true);
           if(rnd()<0.75) at(0.3+0.06*rnd(),0.03,0.16+0.2*s,0.08+0.12*s,0.15+0.14*s,35+rnd()*40,0xd1c1af);
           if(g>0.6 && rnd()<0.5) at(-0.3,0.05,0.2+0.18*rnd(),0.09+0.06*rnd(),0.18,rnd()*90,0xb9b2a6);
         } else if(!gap && rnd()<0.55) {
@@ -2702,6 +2870,9 @@
       flowerStrip(29.5,-22.8,5,0,0.65,0.052);
       flowerStrip(46.5,-22.8,5,0,0.65,0.052);
       light(cx,3.6,-38.5,28,'#ffe6bd');
+      // v4.9.6: air conditioning on both side walls of the hall (ceiling 4.21 m).
+      airCon(26.25,3.35,-41.5,-90,0.27);
+      airCon(49.75,3.35,-41.5,90,0.27);
     }
     /*
      * Stage G5: the Fitness & Wellness Centre as a contemporary tropical wellness
@@ -2874,6 +3045,9 @@
       furn('orchid',-31.6,1.46,-32.35);
       cyl('chrome',-32.6,0.82,-32.55,0.17,1.1);
       cyl('crystal',-32.6,1.57,-32.55,0.14,0.4);
+      // v4.9.6: a glass of water from the dispenser (the guest stands on its open side).
+      R.activities?.add({name:'water',kind:'drink',label:'Have a glass of water',leave:'Finish your water',
+        x:-32.6,z:-31.95,y:0.27,yaw:0,toast:'Chilled water, freshly poured'});
       // Cardio: four treadmills along the back wall, three indoor cycles.
       for (const x of [-45.2,-42.8,-40.4,-38.0]) {
         furn('treadmill',x,0.27,-40.0);
@@ -2893,7 +3067,11 @@
       // v4.9: a pale timber studio floor under the stretching area, and a potted palm.
       box('studioFloor',-44.78,0.275,-34.4,4.35,0.006,6.0);
       planter(-46.35,-31.0,0.27);
-      for (const x of [-44.0,-45.2]) box('fabricTeal',x,0.285,-33.2,0.78,0.02,2.0);
+      for (const x of [-44.0,-45.2]) {
+        box('fabricTeal',x,0.285,-33.2,0.78,0.02,2.0);
+        // v4.9.6: a seated forward fold at the north end of each mat, legs along it.
+        R.activities?.add({name:'yogaMat',kind:'stretch',label:'Stretch on the mat',x,z:-32.6,y:0.27,seat:0.295,yaw:0});
+      }
       furn('wellness',-46.35,0.27,-36.1,-90);
       block(-46.35,-35.87,0.75,2.8,'wellness');
       cyl('stone',-40.0,0.3,-26.2,1.25,0.55);
@@ -2914,6 +3092,9 @@
       }
       // Stage E: centred on the hall (was x -34), so the west wellness side is not left dim.
       light(cx,3.4,-35,26,'#fff2e0');
+      // v4.9.6: air conditioning on the back wall above the gym panel (top 3.05 m).
+      airCon(-34.6,3.3,-41.95,180,0.27);
+      airCon(-28.6,3.3,-41.95,180,0.27);
     }
     function markers() {
       for(const f of R.facilityList()) {
@@ -2926,6 +3107,13 @@
           group('pulse-animation',visual)));
       }
     }
+    // v4.9.5 garden lamps for the lawns and garden edges that were dark at night
+    // (each is clear of paths, palms, beds and buildings by at least 1 m).
+    const NIGHT_LAMPS = [
+      [15,-20],[20,-40],[8,-49],[-8,-28],[36,-58],     // garden, conference and lagoon lawns
+      [-32,-17],[46,-8],[-46,-8],                      // between dining, fitness and the pool
+      [30,38],[-30,38],[47,28],[-47,28],               // the lawns either side of the arrival
+    ];
     // Street lighting along the entrance road, plaza, every main path and the
     // facility forecourts, plus three real lights where the paths are longest.
     function streets() {
@@ -2936,18 +3124,20 @@
         streetLamp(s*15.6,34);
       }
       streetLamp(-15.4,11.8);       // east-west promenade junctions
-      streetLamp(10.2,11.9);
+      streetLamp(10.2,11.9,11);     // its glow stays off the pool
       streetLamp(-2.5,6);           // central garden path
       streetLamp(2.5,-10);
       for (const z of [-6,-20,-34,-48]) streetLamp(-15.5,z);   // villa walk
       streetLamp(-20.2,-57.2);      // villa forecourt
-      streetLamp(-0.6,-52.45);      // keep the entire glow pool west of x=5
+      streetLamp(-0.6,-52.45,11);   // keep the entire glow pool west of x=5
       streetLamp(-11.95,-57.2);
       streetLamp(35.6,-9.5);        // conference walk
       streetLamp(40.4,-14.3);       // clear of the conference information board
       streetLamp(-21.5,-27.4);      // fitness walk
       streetLamp(-33.55,15.82);     // west side of the paved restaurant forecourt
-      streetLamp(29.6,17.6);        // pool forecourt
+      streetLamp(29.6,17.6,11);     // pool forecourt (the glow stays off the water)
+      // v4.9.5: garden lamps on the open lawns and garden edges, which were dark at night.
+      for (const [x,z] of NIGHT_LAMPS) streetLamp(x,z);
       light(0,3.6,50,16);
       light(-15.6,3.6,-13,14);
       light(-15.6,3.6,-41,14);
@@ -3227,6 +3417,8 @@
         const t=tinted.get(key);
         for (const m of b.matrices) { t.matrices.push(m); t.colors.push(tint.color); }
       }
+      const SMALL=new Set(['gold','lamp','lantern','lampCool','rail','screen','towel','towelTeal']);
+      const FLAT=new Set(['rug','rugTeal','fabricTeal','gymLane','studioFloor','gymFloor','carpet','marble','poolFloor','paving','asphalt']);
       for(const {shape,mat,geo,spec,hidden,noShadow,matrices,colors,geometry:custom} of drawn) {
         if (hidden) continue;   // furniture bounds kept only for the collision index
         const material=R.materials.get(mat);
@@ -3246,17 +3438,35 @@
         if (colors) colors.forEach((c,i)=>batch.setColorAt(i,c));
         batch.receiveShadow = !material.isMeshBasicMaterial;
         // Ground surfaces, beds, groundcover and blossoms receive shadows but cast none.
+        // Stage 2C: neither do small pieces and trim (brass bands, collars and finials,
+        // lamp lenses, lanterns, rope rails, screens, towels) or the flat floor finishes
+        // laid on a floor (rugs, mats, lanes, carpet, marble, paving, asphalt). The
+        // fountain and basin rims keep theirs: it is their contact line on the stone.
         batch.castShadow = batch.receiveShadow && !material.transparent && !['field','grass','path','plaza','deck','mulch'].includes(mat) &&
-          !['bloom','shrubLow'].includes(shape) && !noShadow;
+          !['bloom','shrubLow'].includes(shape) && !SMALL.has(mat) && !FLAT.has(mat) && !noShadow;
         root.add(batch);
       }
       // Furniture: one merged mesh per facility and finish. It is a single-instance
       // InstancedMesh so the world-space texture mapping applies to it as well. It
       // receives shadows and casts them only outdoors.
+      // Stage 2C: in a zone with indoor rooms the pieces are ordered [first building's
+      // interior][outdoor pieces][second building's interior], so that any combination
+      // of shown interiors is one contiguous draw range of the same mesh (no extra draw
+      // calls when both villas are shown). interior-visibility sets the range.
       const identity=new T.Matrix4();
-      for (const [key,{mat,outdoor,items}] of (R.builders.furniture || new Map())) {
+      for (const [key,{mat,outdoor,items:pieces}] of (R.builders.furniture || new Map())) {
         const material=R.materials.get(mat);
+        const zone=key.split(':')[0], rooms=Object.keys(INTERIORS).filter(id=>INTERIORS[id].zone===zone);
+        let items=pieces, interior=null;
+        if (rooms.length) {
+          const groups=[rooms[0],null,rooms[1]].map(room=>pieces.filter(it=>it.room===(room||null)));
+          if (!rooms[1]) groups[2]=[];
+          items=groups.flat();
+          interior={rooms:[rooms[0],rooms[1]||null],
+            sizes:groups.map(g=>g.reduce((n,it)=>n+it.geometry.attributes.position.count,0))};
+        }
         const merged=new T.InstancedMesh(R.furniture.merge(items),material,1);
+        if (interior) merged.userData.interior=interior;
         merged.setMatrixAt(0,identity);
         merged.instanceColor=white(1);
         merged.computeBoundingSphere();
@@ -3270,5 +3480,79 @@
       if (R.builders.furniture) R.builders.furniture.clear();
     }
   });
-  R.builders = { buildWorld };
+
+  /*
+   * Stage 2C: interior-visibility draws each building's merged indoor furniture only
+   * while the active camera (guest or drone) is near it. The distance is measured to
+   * the building's bounds (INTERIORS), with hysteresis: shown under the first
+   * distance of its `range`, hidden over the second. It checks `interval` ms apart, and at once on teleports, tour
+   * stops and drone entry or exit. It changes what is drawn and nothing else: the
+   * colliders, the camera/drone index and the shader precompile (which runs before
+   * the first tick, with everything drawn) are untouched.
+   */
+  A.registerComponent('interior-visibility', {
+    dependencies: ['resort-architecture'],
+    schema: {interval: {default: 200}},
+    init() {
+      const root = this.el.getObject3D('scenery');
+      this.meshes = root ? root.children.filter(o => o.userData.interior) : [];
+      this.shown = Object.fromEntries(Object.keys(INTERIORS).map(id => [id, true]));
+      this.distance = {};
+      this.at = new T.Vector3();
+      this.live = false;   // set by the first tick, after the shader precompile
+      this.last = -Infinity;
+      this.due = true;
+      this.now = () => { this.due = true; if (this.live) this.refresh(null, true); };
+      this.rig = this.el.sceneEl.querySelector('#camera-rig');
+      this.rig?.addEventListener('resort-teleported', this.now);
+      document.addEventListener('resort-tour', this.now);
+      document.addEventListener('resort-drone', this.now);
+      R.interiors = {
+        refresh: camera => this.refresh(camera, true),
+        state: () => ({shown: Object.keys(INTERIORS).filter(id => this.shown[id]),
+          distance: {...this.distance},
+          range: Object.fromEntries(Object.entries(INTERIORS).map(([id, {range}]) => [id, [...range]]))}),
+      };
+    },
+    tick(time) {
+      this.live = true;
+      if (!this.due && time - this.last < this.data.interval) return;
+      const fresh = this.due;
+      this.due = false;
+      this.last = time;
+      this.refresh(null, fresh);
+    },
+    // `fresh` (first check, teleports, tour stops, drone entry/exit) decides from the
+    // distance alone, keeping anything within `hide` drawn; otherwise the hysteresis
+    // band holds the current state.
+    refresh(camera, fresh) {
+      const lens = camera || this.el.sceneEl.camera;
+      if (!lens) return;
+      lens.updateWorldMatrix(true, false);
+      const p = lens.getWorldPosition(this.at);
+      let changed = false;
+      for (const [id, {bounds: [x0, x1, y0, y1, z0, z1], range: [show, hide]}] of Object.entries(INTERIORS)) {
+        const d = Math.hypot(Math.max(x0 - p.x, 0, p.x - x1), Math.max(y0 - p.y, 0, p.y - y1), Math.max(z0 - p.z, 0, p.z - z1));
+        const on = fresh || this.shown[id] ? d <= hide : d < show;
+        this.distance[id] = +d.toFixed(2);
+        if (on !== this.shown[id]) { this.shown[id] = on; changed = true; }
+      }
+      if (changed || !this.applied) this.apply();
+    },
+    apply() {
+      this.applied = true;
+      for (const m of this.meshes) {
+        const {rooms: [a, b], sizes: [na, no, nb]} = m.userData.interior;
+        const start = this.shown[a] ? 0 : na, end = b && this.shown[b] ? na + no + nb : na + no;
+        m.geometry.setDrawRange(start, end - start);
+        m.visible = end > start;
+      }
+    },
+    remove() {
+      this.rig?.removeEventListener('resort-teleported', this.now);
+      document.removeEventListener('resort-tour', this.now);
+      document.removeEventListener('resort-drone', this.now);
+    },
+  });
+  R.builders = { buildWorld, INTERIORS };
 })(window.Resort, window.AFRAME);
