@@ -184,9 +184,11 @@
         case 'door': R.ui.toast(el.components['door-interaction'].toggle()?'Door opening':'Door closing'); break;
         case 'bell':
           el.setAttribute('animation','property: rotation; from: 0 0 -15; to: 0 0 0; dur: 600; easing: easeOutElastic');
-          R.audio?.cue('bell',el.object3D.getWorldPosition(new T.Vector3()),{ref:3,far:40});   // v4.9.8: it rings
+          // v4.9.8: it rings, and the welcome is spoken as the chime fades (no panel;
+          // the reception board and marker still open the reception details).
+          R.audio?.cue('bell',el.object3D.getWorldPosition(new T.Vector3()),{ref:3,far:40});
           R.ui.toast('Welcome to Algorithm Oasis! How may we help?');
-          R.ui.openInfo('reception');
+          R.audio?.say('Welcome to Algorithm Oasis! How may we help?',{delay:900});
           break;
         case 'fountain': R.fountains?.next(+el.dataset.fountain); break;   // v4.9.8: the next water show
       }

@@ -1,6 +1,8 @@
 /*
  * ALGORITHM OASIS RESORT - tour sound (v4.9.8).
  *
+ * 
+ * 
  * Every sound is synthesised with the Web Audio API from noise and oscillators, so
  * there are no recordings to load or license. The engine starts after the visitor
  * enters the tour (browsers only allow sound after a click), stops while the tour is
@@ -72,12 +74,16 @@
   for (const type of ['pointerdown', 'keydown', 'touchend']) window.addEventListener(type, wake, { passive: true });
   const wanted = () => !muted && touring() && !document.hidden;
   // Leaving the tour pauses the scene (no ticks), so sound follows the page state here.
+  let lastOn = null;
   function sync() {
     if (!ctx) return;
     const on = wanted();
+    if (on && ctx.state === 'suspended') ctx.resume().catch(() => {});
+    if (on === lastOn) return;   // fade only when sound turns on or off
+    lastOn = on;
     master.gain.setTargetAtTime(on ? 0.9 : 0, ctx.currentTime, on ? 0.25 : 0.08);
-    if (on) { quietSince = 0; if (ctx.state === 'suspended') ctx.resume().catch(() => {}); }
-    else if (!quietSince) quietSince = performance.now();
+    if (on) quietSince = 0;
+    else { quietSince = performance.now(); hush(); }
   }
   new MutationObserver(sync).observe(document.body, { attributes: true, attributeFilter: ['class'] });
   document.addEventListener('visibilitychange', sync);
@@ -469,6 +475,31 @@
     return true;
   }
 
+  // --- speech -----------------------------------------------------------------------
+  // A spoken line in the browser's own voice (Web Speech API), e.g. the receptionist's
+  // welcome after the bell. Silent when muted or outside the tour; cut off on mute.
+  const speech = window.speechSynthesis || null;
+  function voice() {
+    const all = speech?.getVoices?.() || [];
+    const en = all.filter((v) => /^en[-_]/i.test(v.lang));
+    return en.find((v) => /female|zira|samantha|serena|libby|sonia|aria|jenny|google uk english female/i.test(v.name))
+      || en.find((v) => /en[-_]GB/i.test(v.lang)) || en[0] || null;
+  }
+  function say(text, o = {}) {
+    counts.say = (counts.say || 0) + 1;
+    if (!speech || !window.SpeechSynthesisUtterance || muted || !touring() || document.hidden) return false;
+    const u = new SpeechSynthesisUtterance(text);
+    const v = voice();
+    if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
+    u.rate = o.rate ?? 0.95; u.pitch = o.pitch ?? 1.05; u.volume = o.volume ?? 0.9;
+    speech.cancel();
+    const go = () => { if (!muted && touring()) speech.speak(u); };
+    if (o.delay) setTimeout(go, o.delay); else go();
+    L.spoken = text;
+    return true;
+  }
+  const hush = () => { try { speech?.cancel(); } catch { /* unavailable */ } };
+
   // --- footsteps --------------------------------------------------------------------
   const FLOOR = { reception: 'stone', dining: 'stone', conference: 'soft', fitness: 'soft', gardenVilla: 'timber', lagoonVilla: 'timber' };
   function surface(x, y, z) {
@@ -501,14 +532,22 @@
   }
 
   // --- per frame --------------------------------------------------------------------
+  // Levels, pans and beds are recomputed about 20 times a second (they glide between
+  // updates); the listener and footsteps follow every frame.
   const tmpQ = new T.Quaternion();
+  let sceneEl = null, slow = 1;
   function update(dt) {
     time += dt;
-    const scene = document.querySelector('a-scene');
+    const scene = sceneEl?.isConnected ? sceneEl : (sceneEl = document.querySelector('a-scene'));
     if (!scene?.camera || !touring()) return;
     if (!ensure()) return;
-    sync();
-    if (quietSince && performance.now() - quietSince > 1500 && ctx.state === 'running') ctx.suspend().catch(() => {});
+    slow += dt;
+    const levels = slow >= 0.045, step = slow;
+    if (levels) {
+      slow = 0;
+      sync();
+      if (quietSince && performance.now() - quietSince > 1500 && ctx.state === 'running') ctx.suspend().catch(() => {});
+    }
     // The listener: the guest's head (in third person too, so what the guest stands
     // next to is what is heard), or the drone; turned with the active camera.
     const cam = scene.camera, rig = document.getElementById('camera-rig');
@@ -518,6 +557,7 @@
     L.right.set(1, 0, 0).applyQuaternion(tmpQ); L.right.y = 0; L.right.normalize();
     if (L.ready && dt > 0) L.speed += (L.p.distanceTo(L.last) / dt - L.speed) * clamp(dt * 4, 0, 1);
     L.last.copy(L.p); L.ready = true;
+    if (!levels) { steps(dt); return; }
     L.room = roomOf(L.p.x, L.p.y, L.p.z);
     L.high = clamp((L.p.y - 8) / 40, 0, 1);
     const h = R.animations?.getCycle?.()?.hours ?? 13;
@@ -540,7 +580,7 @@
     }
     // Birdsong by day, from the trees around the listener.
     const birds = L.day * (L.room ? (OPEN[L.room] || 0.25) : 1) * (1 - L.high);
-    if (birds > 0.05 && Math.random() < dt * 0.55 * birds) cue('bird', null, { pan: Math.random() * 1.6 - 0.8, v: birds * (0.5 + Math.random() * 0.5) });
+    if (birds > 0.05 && Math.random() < step * 0.55 * birds) cue('bird', null, { pan: Math.random() * 1.6 - 0.8, v: birds * (0.5 + Math.random() * 0.5) });
     steps(dt);
   }
 
@@ -549,6 +589,7 @@
   // --- mute -------------------------------------------------------------------------
   function setMuted(on, persist = true) {
     muted = !!on;
+    if (muted) hush();
     if (persist) store(muted ? 'off' : 'on');
     const b = document.getElementById('sound');
     if (b) {
@@ -571,13 +612,13 @@
   setMuted(muted, false);
 
   R.audio = {
-    cue, update, setMuted, surface,
+    cue, say, update, setMuted, surface,
     get muted() { return muted; },
     state: () => ({
       ready: !!ctx, failed, running: ctx?.state || null, muted, touring: touring(), master: master ? +master.gain.value.toFixed(3) : 0,
       rms: +rms().toFixed(5),
       room: L.room, day: +L.day.toFixed(2), beds: Object.fromEntries(Object.entries(targets).map(([k, v]) => [k, +v.toFixed(4)])),
-      counts: { ...counts },
+      counts: { ...counts }, spoken: L.spoken || null, speech: !!speech,
     }),
   };
 })(window.Resort, window.AFRAME);

@@ -115,7 +115,7 @@
       const t = t0 + (t1 - t0) * i / slot.S;
       const cx = o.sx + o.dx * o.D * t, cy = o.sy + o.a * t - o.c * t * t, cz = o.sz + o.dz * o.D * t;
       let tx = o.dx * o.D, ty = o.a - 2 * o.c * t, tz = o.dz * o.D;
-      const l = Math.hypot(tx, ty, tz);
+      const l = Math.sqrt(tx * tx + ty * ty + tz * tz);
       if (l < 1e-6) { tx = 0; ty = 1; tz = 0; } else { tx /= l; ty /= l; tz /= l; }
       const bx = ty * sz, by = tz * sx - tx * sz, bz = -ty * sx;   // t x s
       const r = lerp(r0, r1, i / slot.S);
@@ -128,25 +128,35 @@
       }
     }
   }
-  const AX = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  // Droplet: the six octahedron points (+x -x +y -y +z -z). Normals never change, so
+  // they are written once (build) and only positions here.
+  const AX = [1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1, 0, 0, 0, 1, 0, 0, -1];
   function writeDrop(pos, nrm, o, x, y, z, r, stretch = 1) {
-    let v = o * 3;
-    for (const [ax, ay, az] of AX) {
-      pos[v] = x + ax * r; pos[v + 1] = y + ay * r * stretch; pos[v + 2] = z + az * r;
-      nrm[v] = ax; nrm[v + 1] = ay; nrm[v + 2] = az;
-      v += 3;
-    }
+    const v = o * 3, ry = r * stretch;
+    pos[v] = x + r; pos[v + 1] = y; pos[v + 2] = z;
+    pos[v + 3] = x - r; pos[v + 4] = y; pos[v + 5] = z;
+    pos[v + 6] = x; pos[v + 7] = y + ry; pos[v + 8] = z;
+    pos[v + 9] = x; pos[v + 10] = y - ry; pos[v + 11] = z;
+    pos[v + 12] = x; pos[v + 13] = y; pos[v + 14] = z + r;
+    pos[v + 15] = x; pos[v + 16] = y; pos[v + 17] = z - r;
   }
+  const RING = {};
+  const ringTable = (M) => RING[M] || (RING[M] = Array.from({ length: M * 2 }, (_, i) => (i & 1 ? Math.sin : Math.cos)((i >> 1) / M * TAU)));
   function writeRing(pos, nrm, slot, x, y, z, r, w) {
     let v = slot.o * 3;
+    const tb = ringTable(slot.M), R2 = r + w;
     for (let k = 0; k < slot.M; k++) {
-      const th = k / slot.M * TAU, c = Math.cos(th), s = Math.sin(th);
-      for (const rr of [r, r + w]) {
-        pos[v] = x + c * rr; pos[v + 1] = y; pos[v + 2] = z + s * rr;
-        nrm[v] = 0; nrm[v + 1] = 1; nrm[v + 2] = 0;
-        v += 3;
-      }
+      const c = tb[k * 2], s = tb[k * 2 + 1];
+      pos[v] = x + c * r; pos[v + 1] = y; pos[v + 2] = z + s * r;
+      pos[v + 3] = x + c * R2; pos[v + 4] = y; pos[v + 5] = z + s * R2;
+      v += 6;
     }
+  }
+  // Fixed normals: droplets (octahedron axes) and ripples (up).
+  function staticNormals(L, nrm) {
+    const drops = Object.values(L.drops).flat(), rings = Object.values(L.rings).flat();
+    for (const o of drops) nrm.set(AX, o * 3);
+    for (const { o, M } of rings) for (let i = 0; i < M * 2; i++) nrm[(o + i) * 3 + 1] = 1;
   }
 
   // --- build ----------------------------------------------------------------------------
@@ -164,6 +174,7 @@
     const L = (f.L = layout());
     const geo = new T.BufferGeometry();
     f.pos = new Float32Array(L.count * 3); f.nrm = new Float32Array(L.count * 3);
+    staticNormals(L, f.nrm);
     geo.setAttribute('position', new T.BufferAttribute(f.pos, 3).setUsage(T.DynamicDrawUsage));
     geo.setAttribute('normal', new T.BufferAttribute(f.nrm, 3).setUsage(T.DynamicDrawUsage));
     geo.setIndex(L.index);
@@ -287,14 +298,26 @@
       m.visible = f.sheet > 0.01;
     }
 
-    // The streams, droplets and ripples, rewritten only near the active camera.
+    // The streams, droplets and ripples are rewritten only while the fountain is on
+    // screen within 70 m of the active camera, every other frame beyond 30 m.
     const scene = f.el.sceneEl;
     if (!force && scene?.camera) {
-      scene.camera.getWorldPosition(cam);
-      f.near = Math.hypot(cam.x - f.el.object3D.position.x, cam.z - f.el.object3D.position.z) < 120;
+      const c = scene.camera, p = f.el.object3D.position;
+      c.getWorldPosition(cam);
+      const d = Math.hypot(cam.x - p.x, cam.z - p.z);
+      sphere.center.set(p.x, f.WB + 1.65, p.z);
+      f.near = d < 70 && view(c).intersectsSphere(sphere);
       if (!f.near) return;
+      f.skip = d > 30 && !f.skip;
+      if (f.skip) return;
     }
     write(f);
+  }
+  const sphere = new T.Sphere(new T.Vector3(), 3.9), frustum = new T.Frustum(), viewProj = new T.Matrix4();
+  function view(c) {
+    c.updateMatrixWorld();
+    viewProj.multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse);
+    return frustum.setFromProjectionMatrix(viewProj);
   }
 
   function write(f) {
@@ -371,7 +394,7 @@
     }
     const g = f.water.geometry;
     g.attributes.position.needsUpdate = true;
-    g.attributes.normal.needsUpdate = true;
+    g.attributes.normal.needsUpdate = true;   // tube normals (droplet and ripple ones are fixed)
   }
 
   // --- control ----------------------------------------------------------------------------

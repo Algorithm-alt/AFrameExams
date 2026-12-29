@@ -613,15 +613,17 @@ async function run(browser) {
   await frame();
   const heard=await page.evaluate(()=>Resort.audio.state().counts);
   await pick('#service-bell');
-  await page.waitForSelector('#info-panel:not([hidden])',{timeout:4500});
-  assert.equal(await page.$eval('#info-title',el=>el.textContent),'Grand Reception');
+  // v4.9.8: the bell rings and the welcome is spoken; no information panel opens.
+  await page.waitForFunction(n=>(Resort.audio.state().counts.say||0)>n,{timeout:4500,polling:100},heard.say||0);
+  const bellSaid=await page.evaluate(()=>({panel:!document.getElementById('info-panel').hidden,spoken:Resort.audio.state().spoken}));
+  assert(!bellSaid.panel && bellSaid.spoken==='Welcome to Algorithm Oasis! How may we help?',
+    `The bell speaks its welcome without opening a panel: ${JSON.stringify(bellSaid)}`);
   // v4.9.8: the staff door clicked open and the bell rang, audibly.
   const bellPeak=await page.evaluate(async()=>{let m=0;for(let i=0;i<14;i++){await new Promise(r=>setTimeout(r,40));m=Math.max(m,Resort.audio.state().rms);}return m;});
   const heard2=await page.evaluate(()=>Resort.audio.state());
   console.log('Bell and door sounds:',{door:heard2.counts.door,bell:heard2.counts.bell,running:heard2.running,peak:+bellPeak.toFixed(4)});
   assert(heard.door>=1 && heard2.counts.bell===(heard.bell||0)+1 && heard2.running==='running' && bellPeak>0.02,
     `The staff door sounds and the service bell rings out: ${JSON.stringify({heard,counts:heard2.counts,bellPeak})}`);
-  await click('#info-panel .dismiss');
   await page.evaluate(()=>Resort.navigation.applyView({x:19,z:19}));
   await frame();
   await pick('[facility-info="facility: pool"]');
@@ -2162,10 +2164,11 @@ async function run(browser) {
   assert(touchFirst.yaw<touchFirstStart.yaw-.1 && touchFirst.pitch>touchFirstStart.pitch,'Touch swipe looks around in first person');
   await page.evaluate(()=>Resort.navigation.applyView({x:-1,z:25}));
   await page.waitForSelector('#interact:enabled');
+  // The action button rings the bell (v4.9.8: no panel, a spoken welcome).
+  const tapBell=await page.evaluate(()=>({label:document.querySelector('#interact span').textContent,bell:Resort.audio.state().counts.bell||0}));
   await page.tap('#interact');
-  await page.waitForSelector('#info-panel:not([hidden])',{timeout:4000});
-  assert.equal(await page.$eval('#info-title',el=>el.textContent),'Grand Reception');
-  await click('#info-panel .dismiss');
+  await page.waitForFunction(n=>(Resort.audio.state().counts.bell||0)>n,{timeout:4000,polling:100},tapBell.bell);
+  assert(tapBell.label==='Ring service bell' && await page.$eval('#info-panel',el=>el.hidden),'Tapping the action button rings the service bell');
   // Drone view on touch: joystick flies, the rocker changes altitude, a swipe looks,
   // and the top-bar button (labelled "Exit drone") returns to the same first-person eye.
   await page.evaluate(()=>Resort.navigation.applyView({x:-5,z:48,yaw:0,pitch:0})); await frame();
