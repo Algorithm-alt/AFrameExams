@@ -21,8 +21,12 @@
   const START_PACE = 0;
   const WALK_SPEED = PACES[START_PACE].speed;
   const SPRINT_SPEED = WALK_SPEED * SHIFT;
-  const BOUNDS = { minX: -56, maxX: 56, minZ: -76, maxZ: 62.5 };
-  const START = { x: -5, z: 51.5, yaw: -0.18, pitch: 0.065 };
+  // The walk starts on the approach drive outside the resort gate (z = 64) so
+  // the visitor walks in through the entrance. The bound extends past the gate
+  // to give the opening view and backing room; the piers and wing walls have
+  // colliders (js/builders.js), leaving the road between the piers as the way in.
+  const BOUNDS = { minX: -56, maxX: 56, minZ: -76, maxZ: 76 };
+  const START = { x: 0, z: 71.5, yaw: 0, pitch: 0.03 };
 
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
   const smooth = (x, a, b) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
@@ -191,7 +195,7 @@
       if (R.ui) {
         if (R.ui.setActiveFacility) R.ui.setActiveFacility(null);
         if (R.ui.closeInfo) R.ui.closeInfo();
-        if (R.ui.toast) R.ui.toast('Returned to the arrival plaza');
+        if (R.ui.toast) R.ui.toast('Returned to the resort entrance');
       }
     };
     if (R.ui && R.ui.fadeThen) R.ui.fadeThen(apply);

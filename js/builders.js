@@ -849,7 +849,7 @@
       for (const [x,z,w,d] of [[-52.5,-6,135,250],[78.5,-6,83,250],[26,-65.75,22,130.5],[26,64.75,22,108.5]]) {
         box('grass',x,-0.11,z,w,0.22,d);
       }
-      box('asphalt',0,0.016,58,8,0.04,24);
+      box('asphalt',0,0.016,67,8,0.04,50);   // approach drive: outside the gate (z 64) to the plaza
       cyl('plaza',0,0.045,43,13,0.09);
       cyl('plaza',0,0.04,-14,6.5,0.08);
       box('path',0,0.027,3,3.6,0.06,26);
@@ -870,13 +870,20 @@
         for (let i=0;i<6;i++) box('hedge',(5+i*10)*s,1,-77,10,2,1.4);
       }
       gateShell();
+      // v4.9.10: the walk starts on the approach drive outside the gate, so the piers
+      // and wing walls get walking colliders. Between the piers (|x| < 4.6) is the
+      // only opening; the wing walls run past the side limits of the walk bounds.
+      for (const s of sides) {
+        block(5.3*s, 64, 1.4, 1.4, 'gate');
+        block(32*s, 64, 52, 0.7, 'wall');
+      }
     }
     /*
      * Stage G8: the resort gate (stone piers x +-5.3, z 64, 1.4 m square, 5.2 m; timber
-     * caps; the 10.6 m name board at 3.95-6.05 m) dressed as an arrival portal. It stands
-     * beyond the guests' walking bound (z 62.5), and every part is trim lying within
-     * 0.45 m (the drone's radius) of the piers', caps', board's and wing walls' existing
-     * index boxes, so no camera, drone or walking entry changes and no lens reaches it.
+     * caps; the 10.6 m name board at 3.95-6.05 m) dressed as an arrival portal at the
+     * entrance to the resort. Every part is trim lying within 0.45 m (the drone's
+     * radius) of the piers', caps', board's and wing walls' index boxes, so no lens
+     * reaches through it; the walking opening is the road between the piers.
      *  - Piers: dark stone plinth with a bronze band, bronze-lined reveals, a dark stone
      *    string course under the span, a natural-stone coping over the timber cap, and
      *    a bronze-framed lantern on each road face (the glow is the downlight lens
@@ -1438,6 +1445,8 @@
         const x=Math.cos(a)*r;
         let z=Math.sin(a)*r-9;
         if(Math.abs(x)<57 && z>-77 && z<64) continue;
+        // Keep the arrival drive outside the gate (z >= 64) open to the skyline.
+        if(z>=64 && Math.abs(x)<16) continue;
         // Keep the boundary crowns (radius 4.7 m) outside the future lagoon.
         if (z<=-77 && x>5-4.7 && x<30+4.7) z=Math.min(z,-80);
         cyl('trunk',x,2.6,z,0.43,5.2);

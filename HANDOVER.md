@@ -2,6 +2,7 @@
 
 Created 24 December 2026 before temporarily closing OpenCode to update it. **Historical note (27 December 2026):** the 24 December 2026 details in this file (the §3 implementation notes, the "Original problem description" in §4 and the "Original task" in §6) record that day's state and are kept as history. The current state is in §1, §2 and §8 and in `PROJECT_STATUS.md`.
 The next session must read `HANDOVER.md`, `PROJECT_STATUS.md` and `DEVELOPMENT_PLAN.md` before continuing.
+**Update (30 December 2026):** the current build is **v4.9.10**: the tour starts on the approach drive outside the resort gate and the visitor walks in through it (the gate piers and wing walls are solid). v4.9.9 is committed and pushed to origin/main; the site is hosted at **https://cb296.ceiscy.com/AFrameExams/**; the contact section carries fictional demo contact details instead of placeholders; the project report is documentation/Algorithm-Oasis-Project-Report.pdf (UMaT template, with the .docx source). See the top of PROJECT_STATUS.md and README.md for current state; older build and deployment notes below are historical.
 
 ## 1. PROJECT IDENTITY
 
@@ -16,7 +17,7 @@ The next session must read `HANDOVER.md`, `PROJECT_STATUS.md` and `DEVELOPMENT_P
   - Branch `main`, tracking `origin` = `https://github.com/Algorithm-alt/AFrameExams.git`.
   - Commits: `5a18dbb` Add virtual tourist resort project; `115bd8b` Enhance virtual resort experience; `62f74d1` Improve resort visitor experience (2026-12-24 22:39 UTC). `62f74d1` contains the chase-camera refinement code, `tools/qa.js` and `README.md`. It was committed and pushed outside the assistant session, and `main` showed as in sync with `origin/main` at that point.
   - The documentation updates to `PROJECT_STATUS.md`, `DEVELOPMENT_PLAN.md` and `HANDOVER.md` made after that commit are **uncommitted** in the working tree.
-- No final deployment has started. Build 4.9.0 (visual polish, followed by the Stage G0–G9 architectural redesign) is uncommitted in the working tree and awaits release approval. `HEAD` and `origin/main` are `f8f7412` (v4.8.0).
+- **Historical (27 December 2026):** no final deployment had started and build 4.9.0 was uncommitted. **Current (30 December 2026):** `HEAD` and `origin/main` are `d233bdf` (v4.9.9) plus the documentation/contact update commit, and the site is live at the hosted URL above.
 
 ## 2. COMPLETED MILESTONES
 

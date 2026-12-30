@@ -1,7 +1,15 @@
 # Algorithm Oasis Resort
 *Where Luxury Meets Tranquility.*
 
-A hospitality website and A-Frame 1.7.0 walking tour of a fictional tropical resort with seven facilities: Grand Reception, Pool & Poolside, Tropical Garden, The Canopy Restaurant, Luxury Villas, Conference & Events Centre, and Fitness & Wellness Centre. Milestone 4 adds an animated guest and three camera modes: a third-person chase camera (the default), a first-person eye-level view, and a free aerial drone view (build 4.8.0). The two guest perspectives share one walking body; the drone is a separate camera that leaves the guest where it stands. First person has view-relative movement (lower strafing and backpedalling speeds, forward-only running), a spring-smoothed eye over stairs and steps with a short landing dip, optional distance-driven bob and idle sway, smoothed look, an eased V switch that blends position and view direction, and a centre reticle for selecting objects during mouse look. Five comfort options (walking bob, look sensitivity, look smoothing, instant perspective switch, and sprint view widening with the landing dip) sit under **Tour guide → Comfort** and follow the system reduced-motion preference. Guests can climb the Lagoon Villa staircase to its upper floor and balcony, and street lamps light the paths at night. **Current build: 4.9.0** (visual polish, below). It is complete and verified locally, but it has not been released or deployed.
+A hospitality website and A-Frame 1.7.0 walking tour of a fictional tropical resort with seven facilities: Grand Reception, Pool & Poolside, Tropical Garden, The Canopy Restaurant, Luxury Villas, Conference & Events Centre, and Fitness & Wellness Centre. Milestone 4 adds an animated guest and three camera modes: a third-person chase camera (the default), a first-person eye-level view, and a free aerial drone view (build 4.8.0). The two guest perspectives share one walking body; the drone is a separate camera that leaves the guest where it stands. First person has view-relative movement (lower strafing and backpedalling speeds, forward-only running), a spring-smoothed eye over stairs and steps with a short landing dip, optional distance-driven bob and idle sway, smoothed look, an eased V switch that blends position and view direction, and a centre reticle for selecting objects during mouse look. Five comfort options (walking bob, look sensitivity, look smoothing, instant perspective switch, and sprint view widening with the landing dip) sit under **Tour guide → Comfort** and follow the system reduced-motion preference. Guests can climb the Lagoon Villa staircase to its upper floor and balcony, and street lamps light the paths at night. **Current build: 4.9.10** (entrance approach start, tour sound, garden fountain shows and spoken bell welcome, below). It is verified locally and hosted at **https://cb296.ceiscy.com/AFrameExams/**.
+
+## Tour entrance, sound, fountains and activities (builds 4.9.6 – 4.9.10)
+
+- **Entrance approach (4.9.10):** the walking tour starts on the approach drive outside the resort gate (z = 71.5 m), facing the entrance so the visitor walks in through the gate between the stone piers. The piers and wing walls have colliders, the drive and its planted borders were extended to the new start, and boundary trees were cleared from the sightline. The **Resort entrance** button, the welcome toast and the gate-entry QA check were updated to match.
+- **Villa interiors and guest activities (4.9.6):** guests can sit, lie down and use furniture throughout the resort, perform activities at the pool, spa, fitness centre, wellness centre and inside both villas, and switch air conditioners on and off. Each activity plays a matching pose and, where relevant, an effect and sound.
+- **Wardrobes, curtains, lamps and details (4.9.7):** interactive villa wardrobes, curtains and lamps, visible air-conditioner airflow, and a moving bench-press bar.
+- **Tour sound and garden fountain shows (4.9.8):** the tour synthesises all sound with the Web Audio API (no recordings): positional fountains, pool and spa water, breeze, daytime birds, night crickets, footsteps by surface, doors, switches, air conditioners, villa water, swim splashes and the drone. Press **M** or the speaker button to mute (saved in the browser). Both garden fountains are interactive and offer four shows (Garden flow, Dancing waters, Grand plume, Still water), with colour-changing underwater lamps after dusk.
+- **Spoken bell welcome (4.9.9):** ring the brass reception bell to hear the chime, see "Welcome to Algorithm Oasis! How may we help?" and hear it spoken aloud through the browser's speech synthesis. The bell no longer opens the reception information panel; the reception marker and board still do.
 
 ## Visual polish (build 4.9.0)
 
@@ -25,8 +33,8 @@ Build 4.9.0 improves the look of the resort. Layout, movement, cameras and inter
 ## Start the application
 
 1. Keep this directory at `C:\xampp\htdocs\Examination` and start **Apache** in XAMPP.
-2. Open [http://localhost/Examination/](http://localhost/Examination/) in a WebGL 2 browser. Serve over HTTP so the model and texture loaders can fetch their files.
-3. Choose **Enter Virtual Tour** to start at the plaza, or choose **Visit in 3D** under a facility. The engine and 3D assets load on demand. All runtime assets are local; there is no build, database or package installation required to visit.
+2. Open [http://localhost/Examination/](http://localhost/Examination/) in a WebGL 2 browser. Serve over HTTP so the model and texture loaders can fetch their files. The hosted copy is at [https://cb296.ceiscy.com/AFrameExams/](https://cb296.ceiscy.com/AFrameExams/).
+3. Choose **Enter Virtual Tour** to start on the approach drive outside the resort gate and walk in through the entrance, or choose **Visit in 3D** under a facility. The engine and 3D assets load on demand. All runtime assets are local; there is no build, database or package installation required to visit.
 
 ## Plan a visit
 
@@ -35,11 +43,11 @@ Build 4.9.0 improves the look of the resort. Layout, movement, cameras and inter
 - **Enquire** opens the draft form. Both villa actions and the restaurant action preselect the relevant option. Choose an enquiry type, enter your name and email, select today or a future date, and enter 1–12 guests. Telephone and additional requests are optional.
 - Choose **Prepare enquiry** to review a local summary. Use **Copy enquiry details** to copy the text, or select the summary manually if clipboard access is unavailable. Editing a field clears the previous summary. **Start another enquiry** resets the form.
 
-**No reservation is made.** The website does not check availability, send the draft, or persist it. The visitor must share the text separately. Contact and social details are placeholders until verified information is supplied.
+**No reservation is made.** The website does not check availability, send the draft, or persist it. The visitor must share the text separately. The contact and social details shown on the site are fictional demo details for the resort; replace them with real information before any real-world use.
 
 ### Configuration
 
-`js/config.js` defines `Resort.config.contact` (including social labels, display values and HTTPS URLs) and `Resort.config.inquiry` (choices, guest limit and draft notice). Keep option IDs in sync with `data-inquiry` in `index.html`. Empty social URLs render as text. To connect a real service later, integrate its API in the validated submit handler in `js/inquiry.js` and update the notices and response handling. Configuration alone does not enable delivery.
+`js/config.js` defines `Resort.config.contact` (address, telephone, email, reception hours, social labels, display values and HTTPS URLs) and `Resort.config.inquiry` (choices, guest limit and draft notice). Keep option IDs in sync with `data-inquiry` in `index.html`. Empty social URLs render as plain text. To connect a real service later, integrate its API in the validated submit handler in `js/inquiry.js` and update the notices and response handling. Configuration alone does not enable delivery.
 
 ## Explore
 
@@ -47,7 +55,7 @@ The tour starts in third person with a chase camera behind and slightly above th
 
 In first person the lens sits 1.64 m above the feet, 8 cm forward. The eye follows steps, stair treads and landings on a damped spring (stiffer in the air) so stairs ease instead of popping, and each landing adds a short downward dip that settles in about 0.2 s. Movement is view-relative: walking is 1.9 m/s and running 4.3 m/s only while steering mostly forward; strafing is 85% and backpedalling 70% of walking pace, and Shift never sprints backwards or sideways. Walking and running bob is subtle and driven by distance travelled (it never runs while standing still or pushing a wall), idle sway is a few millimetres, and the horizon never rolls. Look input is applied to an immediate target and gently filtered on screen. The V switch eases pose, pitch and field of view over 0.32 s while keeping position and view direction; the body is hidden while the lens is inside it. A faint centre reticle is always shown in first person: it brightens during mouse look and turns gold and larger when the locked centre ray rests on something selectable. Comfort options live under **Tour guide → Comfort** and are saved in this browser.
 
-The drone view (press F) is a free aerial camera on its own rig. It starts at your current view, rises 3 m (no take-off climb with reduced motion) and flies level at four speed levels (3, 6, 10 and 16 m/s; Shift ×2.2). Look pitch is limited and the horizon never rolls. It stays at least 1.2 m above the ground, below 90 m and within 20 m of the landscaped grounds. It brakes before and slides along walls, roofs, columns, trunks, lamp posts, doors and tree canopies, and fades palm fronds around the lens. The fog opens up with altitude so the whole resort is visible from above. Meanwhile the guest stays exactly where it stood. Landing restores the previous first- or third-person view, the fog and the cursor; choosing a facility, the arrival plaza or the guided tour lands first and then travels as usual.
+The drone view (press F) is a free aerial camera on its own rig. It starts at your current view, rises 3 m (no take-off climb with reduced motion) and flies level at four speed levels (3, 6, 10 and 16 m/s; Shift ×2.2). Look pitch is limited and the horizon never rolls. It stays at least 1.2 m above the ground, below 90 m and within 20 m of the landscaped grounds. It brakes before and slides along walls, roofs, columns, trunks, lamp posts, doors and tree canopies, and fades palm fronds around the lens. The fog opens up with altitude so the whole resort is visible from above. Meanwhile the guest stays exactly where it stood. Landing restores the previous first- or third-person view, the fog and the cursor; choosing a facility, the resort entrance or the guided tour lands first and then travels as usual.
 
 | Action | Control |
 | --- | --- |
@@ -60,7 +68,7 @@ The drone view (press F) is a free aerial camera on its own rig. It starts at yo
 | Jump | Space while grounded with overhead clearance. The short hop cannot bypass walls or pool boundaries. If a button has keyboard focus, click the scene first. |
 | Nearby action | Face an object and press E or tap the contextual action button. Physical objects have a 4.5 m reach; nearby markers have an 8 m prompt. |
 | Discover a facility | Select a floating gold diamond, the directory in reception, or the board south of the pool |
-| Visit a viewpoint | Select a place along the bottom; the compass beside the names returns to the arrival plaza |
+| Visit a viewpoint | Select a place along the bottom; the compass beside the names returns to the resort entrance |
 | Change the lighting | Select the clock, then Day, Golden hour, Night or Auto cycle |
 | Take the guided tour | Select Guided tour for seven stops with text commentary and a next-stop cue. Each stop lasts 14 seconds. |
 | Control the guide | Pause / Resume keeps the remaining time. Next stop skips ahead; Finish ends the last stop. End tour or Escape returns to free exploration. |
@@ -88,7 +96,7 @@ You can walk and look around while the guide is paused. Choosing a destination o
   - signs do not glow at night;
   - loungers, umbrellas and palms are the original models.
 - **QA timing:** some real-time QA checks can time out when the machine is under heavy load. See [project status](PROJECT_STATUS.md).
-- **Bookings:** enquiries are local drafts only; no booking is made (see above).
+- **Bookings:** enquiries are local drafts only; no booking is made (see above). Contact and social details are fictional demo details until replaced in `js/config.js`.
 
 ## Developer checks
 

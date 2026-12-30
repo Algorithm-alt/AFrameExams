@@ -1,27 +1,26 @@
 /*
  * ALGORITHM OASIS RESORT - presentation configuration.
  *
- * Replace the placeholders below with real resort details when provided.
- * No contact information is invented here, and no booking backend is configured.
+ * Demo contact details for the fictional resort. Replace them with real
+ * details before publishing; no booking backend is configured.
  */
 (function () {
   'use strict';
 
   const R = (window.Resort = window.Resort || {});
-  const PLACEHOLDER = 'Not yet available';
 
   R.config = {
     contact: {
-      address: PLACEHOLDER,
-      telephone: PLACEHOLDER,
-      email: PLACEHOLDER,
+      address: 'Oasis Beach Road, Ada Foah, Greater Accra Region, Ghana',
+      telephone: '+233 30 290 0100',
+      email: 'reservations@algorithmoasis.com',
       hours: 'Open 24 hours',
       social: [
-        { label: 'Instagram', url: '', value: PLACEHOLDER },
-        { label: 'Facebook', url: '', value: PLACEHOLDER },
-        { label: 'Travel journal', url: '', value: PLACEHOLDER },
+        { label: 'Instagram', url: 'https://www.instagram.com/algorithmoasisresort', value: '@algorithmoasisresort' },
+        { label: 'Facebook', url: 'https://www.facebook.com/algorithmoasisresort', value: '/algorithmoasisresort' },
+        { label: 'YouTube', url: 'https://www.youtube.com/@algorithmoasisresort', value: '@algorithmoasisresort' },
       ],
-      note: 'Our contact details are not yet published. You can still prepare a copy of your enquiry to share later.',
+      note: 'Our reservations team is happy to help you plan your stay. Call, email or prepare an enquiry below.',
     },
 
     inquiry: {

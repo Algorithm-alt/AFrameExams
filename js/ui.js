@@ -68,7 +68,7 @@
       else {
         R.navigation.teleportToStart();
         setActiveFacility(null);
-        toast(matchMedia('(pointer:coarse)').matches?'Swipe to look · Drag the joystick to move':'Click the scene for mouse look · Drag to look · Select gold markers');
+        toast(matchMedia('(pointer:coarse)').matches?'Walk through the gate · Drag the joystick to move · Swipe to look':'Walk through the gate · Click the scene for mouse look · Drag to look');
       }
     } catch(err) {
       console.error(err);
@@ -187,7 +187,7 @@
     $('reload').onclick=()=>location.reload();
     panel.querySelector('.dismiss').onclick=closeInfo;
     $('places').innerHTML=R.facilityList().map(f=>`<button data-place="${f.id}">${f.shortName}</button>`).join('')+
-      '<button id="arrival" aria-label="Return to arrival plaza" title="Arrival plaza"><svg><use href="#guide"/></svg></button>';
+      '<button id="arrival" aria-label="Return to the resort entrance" title="Resort entrance"><svg><use href="#guide"/></svg></button>';
     $('arrival').onclick=()=>R.navigation.returnToReception();
     all('[data-place]').forEach(btn=>btn.onclick=()=>R.navigation.teleportTo(btn.dataset.place,{openInfo:true}));
     $('clock').onclick=()=>lighting($('lighting').hidden);

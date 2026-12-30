@@ -60,6 +60,8 @@ async function run(browser) {
     experiences:document.querySelectorAll('#experiences .experience').length,
     cardLinks:document.querySelectorAll('#cards [data-enter]').length,
     placeholders:document.querySelectorAll('#contact .placeholder').length,
+    contact:['contact-address','contact-phone','contact-email'].map(id=>document.getElementById(id).textContent.trim()),
+    socialLinks:document.querySelectorAll('#contact-social a[href^="https://"]').length,
     inquiryTypes:document.querySelectorAll('#inq-type option').length,
   }));
   console.log('Website:',site);
@@ -68,7 +70,10 @@ async function run(browser) {
   assert.equal(site.diningFacts,4);
   assert.equal(site.experiences,4);
   assert.equal(site.cardLinks,7);
-  assert(site.placeholders>0 && site.inquiryTypes>2);
+  assert.equal(site.placeholders,0);
+  assert(site.contact.every(t=>t && !/not yet/i.test(t)));
+  assert.equal(site.socialLinks,3);
+  assert(site.inquiryTypes>2);
   await snapshot('accommodation');
   for (const [name,id] of [['dining-section','dining'],['experiences-section','experiences'],['contact-section','contact']]) {
     await page.evaluate(id=>window.scrollTo({top:document.querySelector('#'+id).offsetTop,behavior:'instant'}),id);
@@ -205,7 +210,10 @@ async function run(browser) {
   assert(plantError<.001,`Planted ankle drift at clip keys: ${plantError}`);
   const idle=await controller();
   assert(!idle.firstPerson && idle.visible && idle.grounded && idle.arm>3 && idle.animation==='Idle');
-  assert.equal(idle.y,.09);
+  // v4.9.10: the walk begins on the approach drive outside the gate (asphalt top 0.036 m).
+  const startGround=await page.evaluate(()=>Resort.player.groundAt(Resort.navigation.START.x,Resort.navigation.START.z));
+  assert.equal(idle.y,startGround);
+  assert(startGround>0 && startGround<.09,'Start stands on the approach drive');
   // Framing: guest fully visible, horizontally central (subtle shoulder offset) and
   // slightly below the centre of the screen. NDC: x right, y up, both -1..1.
   const framing=()=>page.evaluate(()=>{
@@ -223,13 +231,18 @@ async function run(browser) {
   assert(framed.hip[1]<-.05 && framed.hip[1]>-.4,'Guest centre slightly below the middle of the screen');
   assert(framed.head[1]<.5 && framed.feet[1]>-.85,'Guest fully visible with headroom');
   assert(Math.abs(framed.fov-62)<.5,'Third-person field of view');
-  // The palm beside the arrival point fades rather than filling the frame.
+  // The palm beside the arrival plaza fades rather than filling the frame when the
+  // lens is next to it (the walk now starts outside the gate, so check at the plaza
+  // point beside the palm, then return to the entrance).
   const arrivalPalm=()=>{
     const el=[...document.querySelectorAll('[data-model="palm"]')].find(e=>Math.hypot(e.object3D.position.x+5.8,e.object3D.position.z-55)<.2);
     let opacity=1; el.getObject3D('mesh').traverse(n=>{if(n.isMesh) opacity=Math.min(opacity,n.material.opacity);});
     return opacity;
   };
-  assert(await page.evaluate(arrivalPalm)<.3,'Arrival palm beside the lens must fade');
+  await page.evaluate(()=>Resort.navigation.applyView({x:-5,z:51.5,yaw:-0.18,pitch:0.065},true));
+  await page.waitForFunction(`(${arrivalPalm})()<.3`,{timeout:3000}).catch(()=>assert.fail('Palm beside the lens must fade'));
+  await page.evaluate(()=>Resort.navigation.teleportToStart());
+  await page.waitForFunction(`(${arrivalPalm})()===1`,{timeout:3000}).catch(()=>assert.fail('Palm restores once the lens is back at the entrance'));
   await frame();
   assert.notEqual((await controller()).pose,idle.pose);
   await page.evaluate(()=>Resort.animations.setTimePreset('day'));
@@ -292,7 +305,8 @@ async function run(browser) {
   await page.keyboard.press('Space'); await frame();
   assert(!(await controller()).grounded);
   await page.waitForFunction(()=>document.querySelector('#camera-rig').components['resort-walk'].grounded);
-  assert.equal((await view()).y,.09);
+  const landedView=await view();
+  assert.equal(landedView.y, await page.evaluate(({x,z})=>Resort.player.groundAt(x,z),{x:landedView.x,z:landedView.z}));
   await page.mouse.move(500,400); await page.mouse.down();
   await page.mouse.move(610,390,{steps:4}); await page.mouse.up();
   await frame();
@@ -326,6 +340,24 @@ async function run(browser) {
   assert(!third.firstPerson && third.visible);
   assert.deepEqual([third.x,third.y,third.z],[first.x,first.y,first.z]);
   console.log('Idle, walking, running, turn, jump, floors, camera, obstruction and V OK');
+
+  // ---- Entrance (v4.9.10): walk starts outside the gate; the road between the piers is the way in ----
+  const gate=await page.evaluate(()=>{
+    const N=Resort.navigation;
+    return {start:{...N.START},
+      clear:N.collides(0,64)===false && N.collides(-3.6,64)===false && N.collides(3.6,64)===false,
+      solid:N.collides(-5.3,64) && N.collides(5.3,64) && N.collides(-9,64) && N.collides(9,64)};
+  });
+  assert(gate.start.x===0 && gate.start.z>64,'The walk starts on the approach drive outside the entrance gate');
+  assert(gate.clear && gate.solid,'The gate opening is clear and the piers and wing walls are solid');
+  await page.evaluate(()=>Resort.navigation.teleportToStart()); await frame();
+  await page.keyboard.down('w');
+  await page.waitForFunction(()=>Resort.navigation.getView().z<63.5,{timeout:15000});
+  await page.keyboard.up('w'); await frame();
+  const entered=await view();
+  assert(entered.z<63.5 && Math.abs(entered.x)<.5,'Walking forward passes through the gate into the resort');
+  await snapshot('gate-entry');
+  await page.evaluate(()=>Resort.navigation.teleportToStart()); await frame();
 
   // ---- Chase camera: sustained movement, tracking, distance, heading, obstruction and orbit ----
   // Every rendered frame is sampled in the page while keys are held. Duration is
@@ -397,7 +429,10 @@ async function run(browser) {
     await halted();
     return [summarise(samples),samples];
   };
-  const fromStart=async()=>{await page.evaluate(()=>Resort.navigation.teleportToStart()); await frame();};
+  // Camera-dynamics manoeuvres (lateral arcs, sprint arcs, headings) use the open
+  // arrival plaza so they have room clear of the entrance walls; the gate entry is
+  // checked above.
+  const fromStart=async()=>{await page.evaluate(()=>Resort.navigation.applyView({x:-5,z:51.5,yaw:-0.18,pitch:0.065},true)); await frame();};
 
   // Forward: camera follows directly behind at the selected distance, no yaw change.
   await fromStart();
@@ -535,7 +570,10 @@ async function run(browser) {
   assert(Math.abs(look.turned.yaw-.22)<1e-6 && Math.abs(look.turned.pitch-.088)<1e-6 && look.turned.manual===0 && look.turned.body,'Locked mouse motion turns the camera');
   assert(look.released && look.tourOpen,'Esc releases the cursor without leaving the tour');
   console.log('Chase camera: framing, 4-direction tracking, turning momentum, jump damping, speed arcs, orbit hold, palm fade, wall and mouse look OK');
-  await page.evaluate(()=>Resort.navigation.teleportToStart());
+  // Markers are selectable within 24 m; the reception marker is ~38 m from the
+  // entrance drive, so move to the plaza to pick it (a visitor walks through the
+  // gate first, as checked above).
+  await page.evaluate(()=>Resort.navigation.applyView({x:-5,z:51.5,yaw:-0.18,pitch:0.065},true));
   await frame();
   async function pick(selector,offset=[0,0,0]) {
     const coords=await page.$eval(selector,(el,offset)=>{
